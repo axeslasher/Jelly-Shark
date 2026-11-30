@@ -33,13 +33,24 @@ public final class PlaybackPreferences {
         }
     }
 
+    /// Play through the experimental AetherEngine instead of AVFoundation
+    /// (#389). Off by default. The app target's engine factory reads it at
+    /// each playback launch, so a change applies from the next title started.
+    public var usesExperimentalEngine: Bool {
+        didSet {
+            defaults.set(usesExperimentalEngine, forKey: Self.experimentalEngineKey)
+        }
+    }
+
     private let defaults: UserDefaults
     private static let asksVersionKey = "asksVersionBeforePlaying"
     private static let streamingQualityKey = "streamingQualityBitrate"
+    private static let experimentalEngineKey = "usesExperimentalEngine"
 
     public init(defaults: UserDefaults = .standard) {
         self.defaults = defaults
         asksVersionBeforePlaying = defaults.bool(forKey: Self.asksVersionKey)
+        usesExperimentalEngine = defaults.bool(forKey: Self.experimentalEngineKey)
         // `object(forKey:)` rather than `integer(forKey:)`: absence has to
         // stay distinguishable from an explicit 0 (`.maximum`). Both resolve
         // to `.maximum` today, but reading them as the same value would let a
