@@ -1,0 +1,18 @@
+{
+  "sourceLanguage": "en",
+  "strings": {
+    "aether.error.softwareRoute": {
+      "comment": "Shown on the playback error screen when a title needs software video decoding, which the experimental engine does not support.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "This title needs software decoding, which the experimental engine does not support."
+          }
+        }
+      }
+    }
+  },
+  "version": "1.0"
+}

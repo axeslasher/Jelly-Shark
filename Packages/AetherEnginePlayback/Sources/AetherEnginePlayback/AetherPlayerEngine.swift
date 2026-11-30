@@ -54,17 +54,16 @@ public final class AetherPlayerEngine: PlayerEngine, PlayerEngineHosting {
     /// would need remuxed.
     nonisolated static let capabilities: PlaybackCapabilities = {
         var capabilities = PlaybackCapabilities.avFoundationDefault
-        // A codec is declared only where this device decodes it in hardware.
-        // Without that the engine falls to software decode, which could not
-        // keep real time on Apple TV (E15); undeclared, the server transcodes
-        // it as it does today. The simulator has no hardware decoders at all,
-        // so there every source goes through the server.
+        // Only the codecs the engine plays on its AVPlayer route (HEVC, H.264,
+        // hardware AV1; its docs/formats.md), and each only where this device
+        // decodes it in hardware. Anything else would take the engine's
+        // software route, which could not keep real time on Apple TV (E15);
+        // undeclared, the server transcodes it as it does today. The simulator
+        // has no hardware decoders, so there every source goes to the server.
         let videoCodecs = [
             ("hevc", kCMVideoCodecType_HEVC),
             ("h264", kCMVideoCodecType_H264),
             ("av1", kCMVideoCodecType_AV1),
-            ("vp9", kCMVideoCodecType_VP9),
-            ("mpeg2video", kCMVideoCodecType_MPEG2Video),
         ]
         .filter { VTIsHardwareDecodeSupported($0.1) }
         .map(\.0)
@@ -75,10 +74,12 @@ public final class AetherPlayerEngine: PlayerEngine, PlayerEngineHosting {
                 audioCodecs: ["aac", "ac3", "eac3", "flac", "alac", "dts", "truehd", "opus", "mp3", "vorbis"],
             ),
         ]
-        // No sample-entry or bit-depth conditions: the engine demuxes the
-        // file itself. The range rule stays, widened, because a client that
-        // declares none is treated as SDR-only and gets a tone-map.
-        capabilities.videoCodecRules = [
+        // The default H.264 rule stays: 10-bit, 4:2:2 and 4:4:4 H.264 have no
+        // hardware decoder, so the engine would decode them in software. No
+        // HEVC sample-entry condition: the engine demuxes the file itself.
+        // The HEVC range rule stays, widened, because a client that declares
+        // none is treated as SDR-only and gets a tone-map.
+        capabilities.videoCodecRules = capabilities.videoCodecRules.filter { $0.codec == "h264" } + [
             PlaybackCapabilities.VideoCodecRule(
                 codec: "hevc",
                 conditions: [
@@ -117,9 +118,9 @@ public final class AetherPlayerEngine: PlayerEngine, PlayerEngineHosting {
     }
 
     /// The transport the session layer last asked for. The view model calls
-    /// `play()` right after `load`, as AVPlayer allows; this engine drops a
-    /// `play()` that lands mid-load, so the request is replayed once the load
-    /// returns (E3).
+    /// `play()` right after `load`, as AVPlayer allows. The spike's engine
+    /// dropped a `play()` that landed mid-load (E3); 7.78.0 holds it
+    /// (AE#1117), and the replay once the load returns is kept as a backstop.
     @ObservationIgnored private var wantsPlayback = false
 
     @ObservationIgnored private var pendingUpNextProposal: UpNextProposal?
@@ -152,8 +153,10 @@ public final class AetherPlayerEngine: PlayerEngine, PlayerEngineHosting {
 
     public private(set) var audibleOptions: [AudibleOption] = []
 
-    /// AVKit's menu carries the subtitle tracks here; the app never selects
-    /// or clears AVKit's legible group (#91).
+    /// AVKit's menu carries the subtitle tracks here, through the engine's
+    /// renditions. The adapter never touches AVKit's legible group itself, but
+    /// the engine clears it (`select(nil)`) on some Off paths, which is the
+    /// #91 latch: listed as a known limit in docs/experimental.
     public let legibleOptions: [LegibleOption] = []
 
     /// For each entry in AVKit's subtitle menu, the embedded subtitle
@@ -207,6 +210,10 @@ public final class AetherPlayerEngine: PlayerEngine, PlayerEngineHosting {
         failureDescription = nil
         hasReportedEnd = false
         observedPlayheadSeconds = nil
+        // The session layer calls `play()` after every load, rebuilds
+        // included, so a request from the previous load must not start this
+        // one before its resume seek lands.
+        wantsPlayback = false
 
         let engine: AetherEngine
         do {
@@ -259,7 +266,7 @@ public final class AetherPlayerEngine: PlayerEngine, PlayerEngineHosting {
                 guard let self, self.generation == generation else { return }
                 Self.logger.info("[aether] loaded route=\(engine.videoRoute.rawValue, privacy: .public) tracks=\(engine.audioTracks.count)")
                 guard engine.videoRoute != .software else {
-                    fail("This title needs software decoding, which the experimental engine does not support.", cause: "aether software route")
+                    fail(String(localized: "aether.error.softwareRoute", bundle: .module), cause: "aether software route")
                     return
                 }
                 onEvent?(.mediaSelectionOptionsLoaded)
@@ -382,6 +389,10 @@ public final class AetherPlayerEngine: PlayerEngine, PlayerEngineHosting {
     }
 
     public func selectSubtitleInPlace(embeddedPosition: Int?) -> Bool {
+        // The session layer reads the AVKit pick before calling this, so it is
+        // acted on: clear it, or the next audio switch's selection event
+        // re-applies a pick the viewer has since replaced.
+        systemMenuSubtitlePick = .none
         guard let engine else { return false }
         guard let embeddedPosition else {
             engine.clearSubtitle()

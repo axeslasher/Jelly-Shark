@@ -9,6 +9,7 @@ import PackageDescription
 /// two meet.
 let package = Package(
     name: "AetherEnginePlayback",
+    defaultLocalization: "en",
     platforms: [
         .tvOS(.v26),
         // A string for the same reason as in Features: the app's visionOS
@@ -35,6 +36,12 @@ let package = Package(
                 "Features",
                 "JellyfinKit",
                 .product(name: "AetherEngine", package: "AetherEngine"),
+            ],
+            resources: [
+                .process("Localizable.xcstrings"),
+                // The engine's and its dependencies' licence texts, shipped in
+                // the app beside the frameworks they cover, as LGPL requires.
+                .copy("Licenses"),
             ],
         ),
     ],
