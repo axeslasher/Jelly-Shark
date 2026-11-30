@@ -85,7 +85,7 @@ EOF
 # kept in a cache of their own, so branches without this block never see the
 # ordinary cache change under them.
 spike_media="$HOME/Library/Caches/jelly-shark-ui-check/media-spike"
-spike_version=1
+spike_version=2
 
 spike_nfo() { # dir, title, year, plot
     art "$1/poster.jpg" 600x900 teal
@@ -140,6 +140,28 @@ seed_spike_media() {
         "$dir/Glass Orbit (2025).mkv"
     spike_nfo "$dir" "Glass Orbit" 2025 "Spike fixture: AV1 MKV with Opus."
 
+    # AE#1142's shape: the first subtitle track is sparse (forced, first cue
+    # at 900 s) and the second has a cue every 4 s. The engine's side readers
+    # used to anchor on the sparse track and read nothing near the playhead.
+    dir="$spike_media/movies/Sparse Signal (2026)"
+    mkdir -p "$dir"
+    local stamp="%02d:%02d:%02d,000"
+    for i in 900 910; do
+        printf "%d\n$stamp --> $stamp\nforced cue at %d\n\n" $((i == 900 ? 1 : 2)) $((i / 3600)) $((i % 3600 / 60)) $((i % 60)) \
+            $(((i + 3) / 3600)) $(((i + 3) % 3600 / 60)) $(((i + 3) % 60)) "$i"
+    done >"$dir/forced.srt"
+    for ((i = 1; i < 1197; i += 4)); do
+        printf "%d\n$stamp --> $stamp\nfull cue %d\n\n" $((i / 4 + 1)) $((i / 3600)) $((i % 3600 / 60)) $((i % 60)) \
+            $(((i + 3) / 3600)) $(((i + 3) % 3600 / 60)) $(((i + 3) % 60)) $((i / 4 + 1))
+    done >"$dir/full.srt"
+    ffmpeg -loglevel error -y -f lavfi -i "$video=1200" -f lavfi -i "$tone=440:duration=1200" \
+        -i "$dir/forced.srt" -i "$dir/full.srt" -map 0:v -map 1:a -map 2:s -map 3:s \
+        -metadata:s:s:0 language=eng -metadata:s:s:0 title=forced -disposition:s:0 forced \
+        -metadata:s:s:1 language=eng -c:v libx264 -preset ultrafast -pix_fmt yuv420p -g 48 \
+        -c:a aac -b:a 64k -c:s srt "$dir/Sparse Signal (2026).mkv"
+    rm "$dir/forced.srt" "$dir/full.srt"
+    spike_nfo "$dir" "Sparse Signal" 2026 "Spike fixture: AE#1142, a sparse forced SRT track first and a dense SRT track second."
+
     # A series for Up Next. 45s for the same reason as Night Shift Radio.
     local show="$spike_media/shows/Relay Station"
     mkdir -p "$show/Season 01"
@@ -169,8 +191,8 @@ up() {
     if [[ -n ${UI_CHECK_SPIKE:-} ]]; then
         seed_spike_media
         mounts+=(-v "$spike_media:/media-spike:ro")
-        expected=12
-        spike=" + spike library: 3 MKV movies, 1 MKV series of 3 episodes"
+        expected=13
+        spike=" + spike library: 4 MKV movies, 1 MKV series of 3 episodes"
     fi
     docker rm -f "$name" >/dev/null 2>&1 || true
     # Loopback only: the admin is test/test, so it must not be reachable from

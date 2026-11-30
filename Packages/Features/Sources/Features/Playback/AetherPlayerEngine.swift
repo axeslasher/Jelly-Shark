@@ -214,18 +214,16 @@ final class AetherPlayerEngine: PlayerEngine, AVPlayerHosting {
     @ObservationIgnored private var markerPosition: Int? {
         didSet {
             markerSeenSelected = false
-            markerSetAt = Date()
         }
     }
 
-    /// When `markerPosition` was last set. The engine clears AVKit's
-    /// selection itself just after a pick, while it prepares the track, and
-    /// E22's second run showed `markerSeenSelected` alone does not fence
-    /// that off: something re-selects the viewer's choice for an instant
-    /// first. A viewer cannot reopen the menu and choose Off inside three
-    /// seconds of a pick, so an empty selection that soon is the engine's.
-    @ObservationIgnored private var markerSetAt = Date.distantPast
-    private static let engineDeselectWindow: TimeInterval = 3
+    /// Whether an empty selection is the viewer's Off rather than the
+    /// engine's own clear while it prepares a track (AE#1141). E22's second
+    /// run showed `markerSeenSelected` alone does not fence that clear off:
+    /// something re-selects the viewer's choice for an instant first.
+    private var emptySelectionMeansOff: Bool {
+        engine?.nativeSubtitleSelectionState.emptySelectionMeansOff ?? true
+    }
 
     /// Whether AVKit's selection has been seen sitting on `markerPosition`
     /// since it was set. "Nothing selected" only means the viewer chose Off
@@ -595,8 +593,8 @@ final class AetherPlayerEngine: PlayerEngine, AVPlayerHosting {
         // #395 capture: every selection change, with what the adapter
         // believed at that moment. The engine logs its own selects, so a
         // change with no engine line next to it came from AVKit.
-        let sinceMarker = markerPosition == nil ? -1 : Int(Date().timeIntervalSince(markerSetAt) * 1000)
-        Self.logger.info("[aether] #395 selection changed: selected=\(self.selectedMenuPosition.map(String.init) ?? "none", privacy: .public) marker=\(self.markerPosition.map(String.init) ?? "none", privacy: .public) seen=\(self.markerSeenSelected) sinceMarker=\(sinceMarker)ms")
+        let state = engine.map { String(describing: $0.nativeSubtitleSelectionState) } ?? "-"
+        Self.logger.info("[aether] #395 selection changed: selected=\(self.selectedMenuPosition.map(String.init) ?? "none", privacy: .public) marker=\(self.markerPosition.map(String.init) ?? "none", privacy: .public) seen=\(self.markerSeenSelected) engineState=\(state, privacy: .public)")
         if let selected = selectedMenuPosition {
             // The engine's own select echoes here too.
             if selected == markerPosition {
@@ -605,16 +603,15 @@ final class AetherPlayerEngine: PlayerEngine, AVPlayerHosting {
             }
             guard systemMenuSubtitlePositions.indices.contains(selected) else { return }
             reportSystemMenuPick(.embedded(systemMenuSubtitlePositions[selected]), cause: "menu position \(selected)")
-        } else if markerPosition != nil, markerSeenSelected,
-                  Date().timeIntervalSince(markerSetAt) > Self.engineDeselectWindow
-        {
+        } else if markerPosition != nil, markerSeenSelected, emptySelectionMeansOff {
             // The engine deselects and reselects around its own marker
             // work, so "nothing selected" only means Off if it holds.
             let generation = generation
             Task { [weak self] in
                 try? await Task.sleep(for: .milliseconds(400))
                 guard let self, self.generation == generation,
-                      markerPosition != nil, markerSeenSelected, selectedMenuPosition == nil
+                      markerPosition != nil, markerSeenSelected, selectedMenuPosition == nil,
+                      emptySelectionMeansOff
                 else { return }
                 reportSystemMenuPick(.off, cause: "menu Off")
             }
@@ -671,6 +668,15 @@ final class AetherPlayerEngine: PlayerEngine, AVPlayerHosting {
         guard let engine, let language, markerPosition == nil else { return }
         let embedded = engine.subtitleTracks.filter { !$0.isExternal }
         let wanted = Self.baseLanguage(language)
+        // The request follows the direct pick within a millisecond, before
+        // the session layer has set the marker. A language alone cannot
+        // tell two tracks in it apart (a forced English before a full one),
+        // so a direct pick in that language stands.
+        if case let .embedded(picked) = systemMenuSubtitlePick, embedded.indices.contains(picked),
+           Self.baseLanguage(embedded[picked].language) == wanted
+        {
+            return
+        }
         guard let menuPosition = systemMenuSubtitlePositions.firstIndex(where: { position in
             embedded.indices.contains(position) && Self.baseLanguage(embedded[position].language) == wanted
         }) else {

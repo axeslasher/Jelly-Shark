@@ -24,9 +24,9 @@ let package = Package(
         // Spike #60 only: breaks the binary-dependency policy on purpose
         // (docs/spikes/60.md). Pinned to the minor because upstream ships
         // roughly daily; no optional traits.
-        // 7.71.0 is the first release with the AE#1052 marker fixes this
-        // spike reported and tested (E18 to E20).
-        .package(url: "https://github.com/superuser404notfound/AetherEngine", .upToNextMinor(from: "7.76.0")),
+        // Pinned to an unreleased main commit to retest AE#1141 and AE#1142,
+        // which no release carries yet. Back to a version range once one does.
+        .package(url: "https://github.com/superuser404notfound/AetherEngine", revision: "cf3c6ea0d7df96bbfd7c4855d7e7f4ebc01e0d0f"),
     ],
     targets: [
         .target(
