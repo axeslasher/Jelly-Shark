@@ -166,10 +166,26 @@ Authentication is not a separate folder — server connection lives under `Setti
 
 ---
 
+### AetherEnginePlayback
+**Purpose**: The experimental AetherEngine playback engine (#389), off by default
+
+A `PlayerEngine` and `PlayerEngineHosting` conformer, `AetherPlayerEngine`, and the tvOS
+overlay that draws the subtitle cues AVKit does not. Its own package because the engine
+ships binary frameworks (see [Binary dependency policy](#binary-dependency-policy)). It
+depends on `Features` and `JellyfinKit`; nothing in either depends on it.
+
+**Dependencies**: [AetherEngine](https://github.com/superuser404notfound/AetherEngine)
+7.78.0, pinned exactly, which brings FFmpegBuild, LibDovi and SMBClient.
+
+**Platform support**: tvOS and visionOS, arm64 only in the simulator. What works and what
+does not is in [experimental/aether-engine.md](experimental/aether-engine.md).
+
+---
+
 ### App Target
 **Purpose**: Shared SwiftUI entry point and configuration
 
-`Jelly Shark` is a **single app target** (`Jelly_SharkApp.swift`) that builds for both tvOS and visionOS. It does three things: creates the persistent `MediaCacheStore` (as a `let` on the `App` struct, because `App` is instantiated once per process while `RootView.init` re-runs on every body evaluation and each `makePersistent()` opens the store files), configures `URLCache.shared` (16MB memory / 256MB disk) for artwork in `init()`, and presents `RootView(cache:)` in a `WindowGroup` under `.preferredColorScheme(.dark)`. The template `Item` model and `ContentView` have been removed; the only `ModelContainer` in the project is the one `MediaCacheStore` owns.
+`Jelly Shark` is a **single app target** (`Jelly_SharkApp.swift`) that builds for both tvOS and visionOS. It does four things: creates the persistent `MediaCacheStore` (as a `let` on the `App` struct, because `App` is instantiated once per process while `RootView.init` re-runs on every body evaluation and each `makePersistent()` opens the store files), configures `URLCache.shared` (16MB memory / 256MB disk) for artwork in `init()`, registers the `PlayerEngineRegistry` factory that picks `AetherPlayerEngine` when the Settings switch is on, and presents `RootView(cache:)` in a `WindowGroup` under `.preferredColorScheme(.dark)`. The template `Item` model and `ContentView` have been removed; the only `ModelContainer` in the project is the one `MediaCacheStore` owns.
 
 **Current state**:
 - tvOS: focus-driven `TabView` navigation, remote-friendly controls, AVPlayer transport-bar menus for audio/subtitle selection

@@ -180,6 +180,37 @@ This product contains a derivation of "TokenBucket.swift" from Swift Package Man
 
 </details>
 
+### The experimental playback engine
+
+Linked through `Packages/AetherEnginePlayback`, which pins AetherEngine exactly.
+The rest are AetherEngine's own dependencies, at the versions SwiftPM resolved.
+
+**AetherEngine 7.78.0** — <https://github.com/superuser404notfound/AetherEngine>
+GNU Lesser General Public License, version 3, with an App Store / DRM exception
+granted under GPL §7. Copyright (C) 2026 Vincent Herbst. Full text, exception
+included: `LICENSE` in that repository.
+
+**FFmpegBuild 3.19.3** — <https://github.com/superuser404notfound/FFmpegBuild>
+Prebuilt dynamic frameworks. Full texts: `LICENSES/` in that repository.
+
+| Component | License | Copyright |
+| --- | --- | --- |
+| FFmpeg (libavcodec, libavformat, libavutil, libswresample, libswscale, libavfilter) | LGPL-2.1-or-later, built without GPL or version 3 parts | The FFmpeg developers |
+| dav1d | BSD-2-Clause | © 2018-2019, VideoLAN and dav1d authors |
+| zimg | WTFPL | The zimg authors |
+| libzvbi | LGPL-2.0-or-later, conveyed under LGPL-2.1; `ure.c` under MIT | The libzvbi authors; `ure.c` © 1997-1999 Computing Research Labs |
+
+The FFmpeg and libzvbi sources are modified; the changes are published in that
+repository's `build.sh`, as LGPL §2 requires. They ship as dynamic frameworks,
+so they can be replaced, as LGPL §6 requires.
+
+**LibDovi 2.2.0** — <https://github.com/superuser404notfound/LibDovi>
+MIT License. libdovi, from dovi_tool, © quietvoid and contributors, used under
+its MIT option; packaging © 2026 Vincent Herbst.
+
+**SMBClient 0.3.1** — <https://github.com/kishikawakatsumi/SMBClient>
+MIT License. Copyright (c) 2024 Kishikawa Katsumi.
+
 ## Design tokens
 
 `BaseColors` is the Tailwind CSS v4 palette, referenced by name and converted

@@ -198,9 +198,10 @@ When the Xcode MCP is available, prefer its tools to generic equivalents:
 
 ## Architecture
 
-Three local SPM packages under `Packages/` (JellyfinKit, DesignSystem, Features) plus the
-shared `Jelly Shark/` app target. Module contents, data flow, and the decision log live in
-docs/ARCHITECTURE.md — read the source or that doc rather than a summary here, which rots.
+Four local SPM packages under `Packages/` (JellyfinKit, DesignSystem, Features, and the
+experimental AetherEnginePlayback) plus the shared `Jelly Shark/` app target. Module
+contents, data flow, and the decision log live in docs/ARCHITECTURE.md — read the source
+or that doc rather than a summary here, which rots.
 
 ## Jellyfin Integration
 
