@@ -15,7 +15,7 @@ log, 2026-11-27.
 | Where | What |
 | --- | --- |
 | Direct play | MKV, MP4, MOV, WebM, TS and AVI, with AAC, AC-3, E-AC-3, FLAC, ALAC, DTS, TrueHD, Opus, MP3 and Vorbis audio. TrueHD has never been played on this engine. |
-| Video codecs | Only those this device decodes in hardware: HEVC and H.264 always, AV1, VP9 and MPEG-2 where the chip has a decoder. The server transcodes the rest, as it does today. |
+| Video codecs | HEVC, H.264 and AV1, the codecs the engine plays through AVPlayer, each only where this device has a hardware decoder for it. H.264 keeps the default engine's rule: 8-bit, mainstream profiles. The server transcodes everything else, as it does today. |
 | Resume | Starts at the resume point as part of the load, so a mid-file resume does not stall. |
 | Audio switch | A reload inside the engine. On Apple TV the last picture is held across it. |
 | Up Next | The same pre-roll card as the default engine, on Apple TV. |
@@ -42,22 +42,27 @@ log, 2026-11-27.
    #391.
 2. **The session's subtitle index goes stale on Vision Pro**, so the server's view of the
    session and the next launch's default can be wrong (#392).
-3. **Dolby Vision on a television is unverified.** The tvOS display flags are not set
-   from the real display (#393). Vision Pro is told it presents Dolby Vision, which it
-   does.
-4. **Engine errors reach the error screen as plain text**, with no classification
-   (#393). Picture in Picture is untried (#393).
-5. **The software route is not supported.** A title the engine would decode in software
-   fails onto the error screen. The codec rules above should keep every such title on
-   the server, so this is a backstop, not an expected path.
+3. **The engine's host contract is incomplete (#393).** Dolby Vision on a television is
+   unverified, as the tvOS display flags are not set from the real display. Engine
+   errors reach the error screen as plain text. Picture in Picture is untried.
+4. **Turning subtitles off can latch AVKit's subtitles off (#91).** The engine clears
+   AVKit's subtitle selection on some Off paths. The latch did not trip in the spike
+   (E22, tvOS 27.2.1, an older engine), but if it does, subtitles stay off until the
+   app is relaunched, even after switching the engine off.
+5. **Interlaced H.264 fails onto the error screen.** The engine decodes it in software,
+   which this app does not support, and the server profile has no interlace rule to keep
+   it on the server. Any other title that reaches the software route fails the same way.
 
 **Rough edges**
 
 1. App-drawn text subtitles are plain outlined lines, not AVKit's caption style (#390).
 2. "Off" in AVKit's menu is read with a short timing rule, and each menu pick may be
    reported twice (#390).
-3. Image subtitles on Vision Pro show only as recognised text (#392).
-4. An audio switch on Vision Pro may show one flash (#392).
+3. Vision Pro: image subtitles show only as recognised text, and an audio switch may
+   show one flash (#392).
+4. A file with in-band CEA-608 captions gets an extra subtitle entry, so the app cannot
+   map AVKit's menu. AVKit's menu still lists the tracks, but picks there do nothing; the
+   app's menu lists them all and works.
 5. Simulator builds are arm64 only, as the engine's binaries are. An Intel Mac cannot run
    the simulator build.
 

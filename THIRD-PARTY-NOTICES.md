@@ -184,14 +184,19 @@ This product contains a derivation of "TokenBucket.swift" from Swift Package Man
 
 Linked through `Packages/AetherEnginePlayback`, which pins AetherEngine exactly.
 The rest are AetherEngine's own dependencies, at the versions SwiftPM resolved.
+Every licence text below ships inside the app, in that package's resource bundle
+(`Sources/AetherEnginePlayback/Licenses/`), beside the frameworks it covers. That
+folder includes the GPL-3.0 text, which LGPL-3.0 §4(b) requires alongside it.
 
 **AetherEngine 7.78.0** — <https://github.com/superuser404notfound/AetherEngine>
 GNU Lesser General Public License, version 3, with an App Store / DRM exception
 granted under GPL §7. Copyright (C) 2026 Vincent Herbst. Full text, exception
-included: `LICENSE` in that repository.
+included: `AetherEngine-LGPL-3.0.txt`, with `GPL-3.0.txt`.
 
 **FFmpegBuild 3.19.3** — <https://github.com/superuser404notfound/FFmpegBuild>
-Prebuilt dynamic frameworks. Full texts: `LICENSES/` in that repository.
+Prebuilt dynamic frameworks. Full texts: `FFmpeg-libzvbi-LGPL-2.1.txt`,
+`dav1d-BSD-2-Clause.txt`, `zimg-WTFPL.txt`, `libzvbi-ure-MIT.txt`, and the
+component table in `FFmpegBuild-README.md`.
 
 | Component | License | Copyright |
 | --- | --- | --- |
@@ -206,10 +211,10 @@ so they can be replaced, as LGPL §6 requires.
 
 **LibDovi 2.2.0** — <https://github.com/superuser404notfound/LibDovi>
 MIT License. libdovi, from dovi_tool, © quietvoid and contributors, used under
-its MIT option; packaging © 2026 Vincent Herbst.
+its MIT option; packaging © 2026 Vincent Herbst. Full text: `LibDovi-MIT.txt`.
 
 **SMBClient 0.3.1** — <https://github.com/kishikawakatsumi/SMBClient>
-MIT License. Copyright (c) 2024 Kishikawa Katsumi.
+MIT License. Copyright (c) 2024 Kishikawa Katsumi. Full text: `SMBClient-MIT.txt`.
 
 ## Design tokens
 
