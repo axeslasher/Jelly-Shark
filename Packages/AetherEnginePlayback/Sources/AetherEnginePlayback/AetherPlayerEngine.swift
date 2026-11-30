@@ -780,7 +780,9 @@ public final class AetherPlayerEngine: PlayerEngine, PlayerEngineHosting {
     private func fail(_ reason: String, cause: String) {
         guard failureDescription == nil else { return }
         failureDescription = reason
-        Self.logger.error("[aether] failed (\(cause, privacy: .public)): \(reason, privacy: .public)")
+        // Private: an engine error can quote the stream URL, which carries the
+        // access token.
+        Self.logger.error("[aether] failed (\(cause, privacy: .public)): \(reason, privacy: .private)")
         onEvent?(.deliveryFailed(reason: reason, cause: cause))
     }
 
