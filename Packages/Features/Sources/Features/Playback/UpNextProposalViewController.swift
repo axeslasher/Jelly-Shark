@@ -49,11 +49,14 @@
     /// `AVMetadataItem`'s accessors, whose sync forms are deprecated and whose
     /// async `load(.stringValue)` would let the card render before its
     /// eyebrow arrived.
-    final class UpNextContentProposal: AVContentProposal {
+    ///
+    /// Public so an engine in another package attaches the same proposal and
+    /// its card keeps the eyebrow (#389).
+    public final class UpNextContentProposal: AVContentProposal {
         /// The compact season/episode code ("S2E4"), the card's eyebrow line
-        let episodeCode: String?
+        public let episodeCode: String?
 
-        init(
+        public init(
             contentTimeForTransition: CMTime,
             title: String,
             previewImage: UIImage?,

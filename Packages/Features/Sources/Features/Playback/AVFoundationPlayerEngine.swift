@@ -982,3 +982,11 @@ final class AVFoundationPlayerEngine: PlayerEngine, PlayerEngineHosting {
         }
     }
 }
+
+public extension PlaybackCapabilities {
+    /// The default engine's declaration, for an engine in another package to
+    /// build on rather than copy (#389). One source, so the two cannot drift.
+    static var avFoundationDefault: PlaybackCapabilities {
+        AVFoundationPlayerEngine.capabilities
+    }
+}

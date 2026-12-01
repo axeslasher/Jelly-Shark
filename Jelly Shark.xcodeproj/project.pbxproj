@@ -10,6 +10,7 @@
 		6DB89EC92F107CC300F6C56D /* JellyfinKit in Frameworks */ = {isa = PBXBuildFile; productRef = 6DBADAD22F0E500000000002 /* JellyfinKit */; };
 		6DB89ECA2F107CC300F6C56D /* DesignSystem in Frameworks */ = {isa = PBXBuildFile; productRef = 6DBADAD32F0E500000000003 /* DesignSystem */; };
 		6DB89ECB2F107CC300F6C56D /* Features in Frameworks */ = {isa = PBXBuildFile; productRef = 6DBADAD42F0E500000000004 /* Features */; };
+		6DBADAD92F0E500000000009 /* AetherEnginePlayback in Frameworks */ = {isa = PBXBuildFile; productRef = 6DBADAD82F0E500000000008 /* AetherEnginePlayback */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXContainerItemProxy section */
@@ -24,6 +25,7 @@
 
 /* Begin PBXFileReference section */
 		6DB89EE02F107DCB00F6C56D /* DesignSystem */ = {isa = PBXFileReference; lastKnownFileType = wrapper; name = DesignSystem; path = Packages/DesignSystem; sourceTree = "<group>"; };
+		6DBADADB2F0E50000000000B /* AetherEnginePlayback */ = {isa = PBXFileReference; lastKnownFileType = wrapper; name = AetherEnginePlayback; path = Packages/AetherEnginePlayback; sourceTree = "<group>"; };
 		6DB89EE12F107DCB00F6C56D /* Features */ = {isa = PBXFileReference; lastKnownFileType = wrapper; name = Features; path = Packages/Features; sourceTree = "<group>"; };
 		6DB89EE22F107DCB00F6C56D /* JellyfinKit */ = {isa = PBXFileReference; lastKnownFileType = wrapper; name = JellyfinKit; path = Packages/JellyfinKit; sourceTree = "<group>"; };
 		6DBADA8E2F0E2C2D00380536 /* Jelly Shark.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = "Jelly Shark.app"; sourceTree = BUILT_PRODUCTS_DIR; };
@@ -71,6 +73,7 @@
 				6DB89ECB2F107CC300F6C56D /* Features in Frameworks */,
 				6DB89ECA2F107CC300F6C56D /* DesignSystem in Frameworks */,
 				6DB89EC92F107CC300F6C56D /* JellyfinKit in Frameworks */,
+				6DBADAD92F0E500000000009 /* AetherEnginePlayback in Frameworks */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -109,6 +112,7 @@
 		6DBADAD12F0E500000000001 /* Packages */ = {
 			isa = PBXGroup;
 			children = (
+				6DBADADB2F0E50000000000B /* AetherEnginePlayback */,
 				6DB89EE02F107DCB00F6C56D /* DesignSystem */,
 				6DB89EE12F107DCB00F6C56D /* Features */,
 				6DB89EE22F107DCB00F6C56D /* JellyfinKit */,
@@ -139,6 +143,7 @@
 				6DBADAD22F0E500000000002 /* JellyfinKit */,
 				6DBADAD32F0E500000000003 /* DesignSystem */,
 				6DBADAD42F0E500000000004 /* Features */,
+				6DBADAD82F0E500000000008 /* AetherEnginePlayback */,
 			);
 			productName = "Jelly Shark";
 			productReference = 6DBADA8E2F0E2C2D00380536 /* Jelly Shark.app */;
@@ -199,6 +204,7 @@
 				6DBADAD52F0E500000000005 /* XCLocalSwiftPackageReference "Packages/JellyfinKit" */,
 				6DBADAD62F0E500000000006 /* XCLocalSwiftPackageReference "Packages/DesignSystem" */,
 				6DBADAD72F0E500000000007 /* XCLocalSwiftPackageReference "Packages/Features" */,
+				6DBADADA2F0E50000000000A /* XCLocalSwiftPackageReference "Packages/AetherEnginePlayback" */,
 			);
 			preferredProjectObjectVersion = 77;
 			productRefGroup = 6DBADA8F2F0E2C2D00380536 /* Products */;
@@ -295,6 +301,8 @@
 				ENABLE_STRICT_OBJC_MSGSEND = YES;
 				ENABLE_TESTABILITY = YES;
 				ENABLE_USER_SCRIPT_SANDBOXING = YES;
+				"EXCLUDED_ARCHS[sdk=appletvsimulator*]" = x86_64;
+				"EXCLUDED_ARCHS[sdk=xrsimulator*]" = x86_64;
 				GCC_C_LANGUAGE_STANDARD = gnu17;
 				GCC_DYNAMIC_NO_PIC = NO;
 				GCC_NO_COMMON_BLOCKS = YES;
@@ -360,6 +368,8 @@
 				ENABLE_NS_ASSERTIONS = NO;
 				ENABLE_STRICT_OBJC_MSGSEND = YES;
 				ENABLE_USER_SCRIPT_SANDBOXING = YES;
+				"EXCLUDED_ARCHS[sdk=appletvsimulator*]" = x86_64;
+				"EXCLUDED_ARCHS[sdk=xrsimulator*]" = x86_64;
 				GCC_C_LANGUAGE_STANDARD = gnu17;
 				GCC_NO_COMMON_BLOCKS = YES;
 				GCC_WARN_64_TO_32_BIT_CONVERSION = YES;
@@ -569,6 +579,10 @@
 			isa = XCLocalSwiftPackageReference;
 			relativePath = Packages/Features;
 		};
+		6DBADADA2F0E50000000000A /* XCLocalSwiftPackageReference "Packages/AetherEnginePlayback" */ = {
+			isa = XCLocalSwiftPackageReference;
+			relativePath = Packages/AetherEnginePlayback;
+		};
 /* End XCLocalSwiftPackageReference section */
 
 /* Begin XCSwiftPackageProductDependency section */
@@ -583,6 +597,10 @@
 		6DBADAD42F0E500000000004 /* Features */ = {
 			isa = XCSwiftPackageProductDependency;
 			productName = Features;
+		};
+		6DBADAD82F0E500000000008 /* AetherEnginePlayback */ = {
+			isa = XCSwiftPackageProductDependency;
+			productName = AetherEnginePlayback;
 		};
 /* End XCSwiftPackageProductDependency section */
 	};

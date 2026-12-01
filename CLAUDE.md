@@ -40,19 +40,10 @@ else. Where they collide with convenience, they win.
 See § What tests cannot verify: appearance and tvOS focus behaviour aren't verifiable by any
 suite here, and asserting them from a passing build is the same error.
 
-### Plan gate
-
-Before writing code for anything touching more than one file, post this and wait:
-
-1. The smallest change that satisfies the acceptance criteria.
-2. What previously-merged work it could regress, and why it won't.
-3. The file footprint.
-4. How it gets verified, and in which venue — host suite, simulator suite, or device.
-5. Anything removed, rebuilt, or renamed that wouldn't be expected.
+### Product calls
 
 Never start version-bump, release, or tag work unasked; release timing is a product call.
-When offering options, say up front which ones regress existing behaviour. Run plans and
-multi-step procedures go in numbered lists or tables, never prose paragraphs.
+When offering options, say up front which ones regress existing behaviour.
 
 ### Writing
 
@@ -198,9 +189,10 @@ When the Xcode MCP is available, prefer its tools to generic equivalents:
 
 ## Architecture
 
-Three local SPM packages under `Packages/` (JellyfinKit, DesignSystem, Features) plus the
-shared `Jelly Shark/` app target. Module contents, data flow, and the decision log live in
-docs/ARCHITECTURE.md — read the source or that doc rather than a summary here, which rots.
+Four local SPM packages under `Packages/` (JellyfinKit, DesignSystem, Features, and the
+experimental AetherEnginePlayback) plus the shared `Jelly Shark/` app target. Module
+contents, data flow, and the decision log live in docs/ARCHITECTURE.md — read the source
+or that doc rather than a summary here, which rots.
 
 ## Jellyfin Integration
 
@@ -273,11 +265,20 @@ All themes must maintain:
   conventions and named exceptions in docs/DESIGN_SYSTEM.md § Previews
 - Use Jellyfin API patterns documented in docs/JELLYFIN_INTEGRATION.md
 
-### Avoid Over-Engineering
-- Only make changes that are directly requested or clearly necessary
-- Don't add features, refactor code, or make improvements beyond what was asked
-- Keep solutions simple and focused
-- Don't create helpers or abstractions for one-time operations
+### Scope: finish it, and leave what you touch better
+One rule decides what belongs in a change:
+
+1. **Finish the work.** Meet every acceptance criterion and close every real gap found
+   along the way. Weigh real-world impact first; drop a theoretical gap and say why.
+2. **Improve the code you are already editing.** Fix a smell, a stale comment, or a clumsy
+   shape in a file the change touches. Put it in its own commit and name it in the PR.
+3. **Leave unrelated files alone.** If something outside the change needs work, say so and
+   ask whether to do it now. Don't file it silently and don't fix it silently.
+4. **Ask only for the owner's calls.** Product decisions and design choices go back as a
+   question before the PR. Nothing else counts as out of scope.
+
+Keep solutions simple: no new features nobody asked for, and no helpers or abstractions
+for one-time operations.
 
 ## Reference Documentation
 
