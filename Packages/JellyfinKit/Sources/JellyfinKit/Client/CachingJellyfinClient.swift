@@ -302,6 +302,12 @@ public final class CachingJellyfinClient: JellyfinClientProtocol, Sendable {
         try inner.staticStreamURL(for: source, parameters: parameters)
     }
 
+    /// Explicitly forwarded, like `stopEncoding` below: the protocol's
+    /// default answers nil, which would hide every subtitle file.
+    public func subtitleFile(itemId: String, mediaSourceId: String, streamIndex: Int) -> SubtitleFile? {
+        inner.subtitleFile(itemId: itemId, mediaSourceId: mediaSourceId, streamIndex: streamIndex)
+    }
+
     public func reportPlaybackStart(
         itemId: String,
         mediaSourceId: String?,

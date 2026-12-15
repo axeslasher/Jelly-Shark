@@ -275,6 +275,24 @@ struct StreamURLBuilderTests {
         #expect(queryItems(of: hls)["SubtitleMethod"] == "Hls")
     }
 
+    @Test("A subtitle file request names the stream and keeps the token out of the URL")
+    func subtitleFileRequest() {
+        let file = StreamURLBuilder.subtitleFile(
+            serverURL: URL(string: "https://example.com/jellyfin")!,
+            accessToken: "token-123",
+            itemId: "item-1",
+            mediaSourceId: "source-1",
+            streamIndex: 4,
+        )
+
+        #expect(file.url.path == "/jellyfin/Videos/item-1/source-1/Subtitles/4/Stream.srt")
+        #expect(file.format == "srt")
+        #expect(file.headers == ["Authorization": "MediaBrowser Token=\"token-123\""])
+        // A player logs the URLs it opens, so the credential must not be in one
+        #expect(!file.url.absoluteString.contains("token-123"))
+        #expect(file.url.query == nil)
+    }
+
     @Test("Trickplay tile URL targets the tile sheet with auth")
     func trickplayTileURL() throws {
         let url = try #require(StreamURLBuilder.trickplayTileURL(
