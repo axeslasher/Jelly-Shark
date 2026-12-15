@@ -388,13 +388,13 @@ public final class AetherPlayerEngine: PlayerEngine, PlayerEngineHosting {
         #endif
     }
 
-    public func selectSubtitleInPlace(embeddedPosition: Int?) -> Bool {
+    public func selectSubtitleInPlace(_ subtitle: InPlaceSubtitle?) -> Bool {
         // The session layer reads the AVKit pick before calling this, so it is
         // acted on: clear it, or the next audio switch's selection event
         // re-applies a pick the viewer has since replaced.
         systemMenuSubtitlePick = .none
         guard let engine else { return false }
-        guard let embeddedPosition else {
+        guard let subtitle else {
             engine.clearSubtitle()
             if avKitDrawsActiveSubtitle {
                 // The rendition was the display; take the request back.
@@ -408,6 +408,8 @@ public final class AetherPlayerEngine: PlayerEngine, PlayerEngineHosting {
             Self.logger.info("[aether] subtitle off")
             return true
         }
+        // Sidecar files are not read yet; the next commit adds them.
+        guard let embeddedPosition = subtitle.embeddedPosition else { return false }
         let embedded = engine.subtitleTracks.filter { !$0.isExternal }
         guard embedded.indices.contains(embeddedPosition) else {
             Self.logger.warning("[aether] subtitle position \(embeddedPosition) out of range (\(embedded.count) embedded track(s))")

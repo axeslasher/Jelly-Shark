@@ -1358,6 +1358,35 @@ struct PlaybackViewModelTests {
         )
     }
 
+    private static let frenchSidecar = MediaStreamInfo(
+        index: 7,
+        type: .subtitle,
+        displayTitle: "French - SUBRIP - External",
+        language: "fre",
+        codec: "subrip",
+        isExternal: true,
+        isTextSubtitleStream: true,
+    )
+
+    /// A source with a sidecar file listed first, as Jellyfin lists them
+    private func stubSidecarSource(on client: MockJellyfinClient) {
+        client.playbackInfoResult = .success(
+            PlaybackSessionInfo(
+                playSessionId: "session-1",
+                mediaSources: [
+                    MediaSource(
+                        id: "source-1",
+                        container: "mp4",
+                        supportsDirectPlay: true,
+                        supportsDirectStream: true,
+                        supportsTranscoding: true,
+                        subtitleStreams: [Self.frenchSidecar, Self.englishSrt, Self.englishPgs],
+                    ),
+                ],
+            ),
+        )
+    }
+
     @Test("A text default is not seeded — AVKit owns text subtitles")
     func startLeavesTextDefaultToAVKit() async {
         let client = MockJellyfinClient()
@@ -1698,6 +1727,231 @@ struct PlaybackViewModelTests {
 
         #expect(engine.subtitleInPlaceSelections.last == .some(1))
         #expect(viewModel.offeredSubtitleStreams.map(\.index) == [2, 4])
+    }
+
+    @Test("A sidecar text subtitle is offered and handed to the engine as a server file")
+    func engineDrawnSidecarIsOfferedAndShown() async throws {
+        let client = MockJellyfinClient()
+        client.servesSubtitleFiles = true
+        stubSidecarSource(on: client)
+        let (viewModel, engine) = makePlayback(client: client, item: makeMovie())
+        engine.drawsSubtitlesInApp = true
+
+        await viewModel.start()
+        #expect(viewModel.offeredSubtitleStreams.map(\.index) == [7, 2, 4])
+
+        await viewModel.selectSubtitleStream(index: 7)
+
+        let shown = try #require(engine.inPlaceSubtitles.last ?? nil)
+        #expect(shown.embeddedPosition == nil)
+        #expect(shown.serverFile?.url.path == "/Videos/movie-1/source-1/Subtitles/7/Stream.srt")
+        #expect(shown.languageTag == "fre")
+        #expect(viewModel.selectedSubtitleStreamIndex == 7)
+        // In place: the server is never asked to deliver or burn it in
+        #expect(client.playbackInfoRequests.count == 1)
+    }
+
+    @Test("An embedded text pick carries the server's extraction as its fallback; an image pick carries none")
+    func engineDrawnPickCarriesServerFallback() async throws {
+        let client = MockJellyfinClient()
+        client.servesSubtitleFiles = true
+        stubSubtitledSource(on: client)
+        let (viewModel, engine) = makePlayback(client: client, item: makeMovie())
+        engine.drawsSubtitlesInApp = true
+
+        await viewModel.start()
+        await viewModel.selectSubtitleStream(index: 3)
+        let text = try #require(engine.inPlaceSubtitles.last ?? nil)
+        #expect(text.embeddedPosition == 1)
+        #expect(text.serverFile?.url.path == "/Videos/movie-1/source-1/Subtitles/3/Stream.srt")
+
+        await viewModel.selectSubtitleStream(index: 4)
+        let image = try #require(engine.inPlaceSubtitles.last ?? nil)
+        #expect(image.embeddedPosition == 2)
+        #expect(image.serverFile == nil)
+    }
+
+    // MARK: - AVKit's menu on an engine that does not draw (#392)
+
+    @Test("A pick in AVKit's menu sets the session's index even when the engine draws nothing itself")
+    func systemMenuPickAdoptedWithoutEngineDrawing() async {
+        let client = MockJellyfinClient()
+        stubSubtitledSource(on: client)
+        let (viewModel, engine) = makePlayback(client: client, item: makeMovie())
+
+        await viewModel.start()
+        #expect(!viewModel.drawsSubtitlesInApp)
+        engine.systemMenuSubtitlePick = .embedded(1)
+        engine.send(.mediaSelectionChanged)
+        await waitUntil { viewModel.selectedSubtitleStreamIndex != nil }
+
+        #expect(viewModel.selectedSubtitleStreamIndex == 3)
+        #expect(engine.subtitleInPlaceSelections == [1])
+        #expect(client.progressReports.last?.subtitleStreamIndex == 3)
+        #expect(engine.loadRequests.count == 1)
+    }
+
+    @Test("A rebuild after a pick in AVKit's menu keeps the subtitle away from the server and shows it again")
+    func systemMenuPickSurvivesRebuildInPlace() async {
+        let client = MockJellyfinClient()
+        stubSubtitledSource(on: client)
+        let (viewModel, engine) = makePlayback(client: client, item: makeMovie())
+
+        await viewModel.start()
+        engine.systemMenuSubtitlePick = .embedded(2)
+        engine.send(.mediaSelectionChanged)
+        await waitUntil { viewModel.selectedSubtitleStreamIndex != nil }
+        await viewModel.retry()
+        engine.send(.mediaSelectionOptionsLoaded)
+
+        // The image track would cost direct play for a burn-in if it went
+        #expect(client.playbackInfoRequests.last?.subtitleStreamIndex == nil)
+        #expect(client.streamResolutions.last?.playMethod == .directPlay)
+        #expect(viewModel.selectedSubtitleStreamIndex == 4)
+        #expect(engine.subtitleInPlaceSelections == [2, 2])
+    }
+
+    @Test("Off in AVKit's menu clears the session's index")
+    func systemMenuOffClearsIndex() async {
+        let client = MockJellyfinClient()
+        stubSubtitledSource(on: client)
+        let (viewModel, engine) = makePlayback(client: client, item: makeMovie())
+
+        await viewModel.start()
+        engine.systemMenuSubtitlePick = .embedded(0)
+        engine.send(.mediaSelectionChanged)
+        await waitUntil { viewModel.selectedSubtitleStreamIndex != nil }
+        engine.systemMenuSubtitlePick = .off
+        engine.send(.mediaSelectionChanged)
+        await waitUntil { viewModel.selectedSubtitleStreamIndex == nil }
+
+        #expect(viewModel.selectedSubtitleStreamIndex == nil)
+        #expect(engine.subtitleInPlaceSelections == [0, nil])
+        #expect(engine.loadRequests.count == 1)
+    }
+
+    @Test("Off in the app's menu undoes a pick from AVKit's menu without a rebuild")
+    func appMenuOffUndoesSystemMenuPick() async {
+        let client = MockJellyfinClient()
+        stubSubtitledSource(on: client)
+        let (viewModel, engine) = makePlayback(client: client, item: makeMovie())
+
+        await viewModel.start()
+        engine.systemMenuSubtitlePick = .embedded(0)
+        engine.send(.mediaSelectionChanged)
+        await waitUntil { viewModel.selectedSubtitleStreamIndex != nil }
+        await viewModel.selectSubtitleStream(index: nil)
+
+        #expect(engine.subtitleInPlaceSelections == [0, nil])
+        #expect(engine.loadRequests.count == 1)
+        #expect(client.playbackInfoRequests.count == 1)
+    }
+
+    @Test("A pick in the app's menu still goes to the server when the engine draws nothing itself")
+    func appMenuPickStaysOnServerWithoutEngineDrawing() async {
+        let client = MockJellyfinClient()
+        stubSubtitledSource(on: client)
+        let (viewModel, engine) = makePlayback(client: client, item: makeMovie())
+
+        await viewModel.start()
+        engine.systemMenuSubtitlePick = .embedded(0)
+        engine.send(.mediaSelectionChanged)
+        await waitUntil { viewModel.selectedSubtitleStreamIndex != nil }
+        await viewModel.selectSubtitleStream(index: 4)
+
+        #expect(client.playbackInfoRequests.last?.subtitleStreamIndex == 4)
+        #expect(engine.loadRequests.count == 2)
+    }
+
+    // MARK: - Hand-off to the default engine
+
+    @Test("A failure before the first frame hands the session to the default engine and starts over")
+    func failureBeforeFirstFrameHandsOff() async {
+        let client = MockJellyfinClient()
+        let (viewModel, engine) = makePlayback(client: client, item: makeMovie(resumeTicks: 5_000_000_000))
+        var narrowed = AVFoundationPlayerEngine.capabilities
+        narrowed.maxStreamingBitrate = 1_234_567
+        engine.capabilitiesAfterHandOff = narrowed
+
+        await viewModel.start()
+        engine.send(.deliveryFailed(reason: "refused", cause: "aether sourceOpenFailed"))
+        await waitUntil { engine.loadRequests.count == 2 && viewModel.state == .playing }
+
+        #expect(engine.handOffCount == 1)
+        #expect(viewModel.state == .playing)
+        // Negotiated again, against what the default engine plays
+        #expect(client.playbackInfoRequests.count == 2)
+        #expect(client.receivedCapabilities.last?.maxStreamingBitrate == 1_234_567)
+        // From where the failed build was told to resume, not from zero
+        #expect(engine.resumeSeeks.last == 500)
+    }
+
+    @Test("A failure found while arming hands off without reporting a start for the dead session")
+    func failureWhileArmingHandsOff() async {
+        let client = MockJellyfinClient()
+        let (viewModel, engine) = makePlayback(client: client, item: makeMovie())
+        engine.capabilitiesAfterHandOff = AVFoundationPlayerEngine.capabilities
+        engine.onPlay = { [weak engine] in
+            // Only the first play: the hand-off's own load must come up clean
+            guard engine?.playCount == 1 else { return }
+            engine?.currentErrorDescription = "software route"
+        }
+
+        await viewModel.start()
+        await waitUntil { engine.loadRequests.count == 2 && viewModel.state == .playing }
+
+        #expect(engine.handOffCount == 1)
+        #expect(viewModel.state == .playing)
+        #expect(client.startReports.count == 1)
+    }
+
+    @Test("Once frames have played a failure stands, with Try Again on the screen")
+    func failureAfterFirstFrameDoesNotHandOff() async {
+        let client = MockJellyfinClient()
+        let (viewModel, engine) = makePlayback(client: client, item: makeMovie())
+        engine.capabilitiesAfterHandOff = AVFoundationPlayerEngine.capabilities
+
+        await viewModel.start()
+        engine.observedPlayheadSeconds = 12
+        engine.send(.deliveryFailed(reason: "dropped", cause: "aether vodSourceFailed"))
+        await waitUntil { viewModel.state != .playing }
+
+        #expect(viewModel.state == .failed(PlaybackViewModel.deliveryFailureMessage(reason: "dropped")))
+        #expect(engine.handOffCount == 0)
+        #expect(engine.loadRequests.count == 1)
+    }
+
+    @Test("A failure on the default engine itself stands: there is nothing behind it")
+    func failureAfterHandOffStands() async {
+        let client = MockJellyfinClient()
+        let (viewModel, engine) = makePlayback(client: client, item: makeMovie())
+        engine.capabilitiesAfterHandOff = AVFoundationPlayerEngine.capabilities
+
+        await viewModel.start()
+        engine.send(.deliveryFailed(reason: "refused", cause: "aether sourceOpenFailed"))
+        await waitUntil { engine.loadRequests.count == 2 && viewModel.state == .playing }
+        engine.send(.deliveryFailed(reason: "Cannot Open", cause: "player item status failed"))
+        await waitUntil { viewModel.state != .playing }
+
+        #expect(viewModel.state == .failed(PlaybackViewModel.deliveryFailureMessage(reason: "Cannot Open")))
+        #expect(engine.handOffCount == 1)
+    }
+
+    @Test("The hand-off seeds the server's burn-in default the first engine left to itself")
+    func handOffSeedsBurnInDefault() async {
+        let client = MockJellyfinClient()
+        stubSubtitledSource(on: client, defaultSubtitleStreamIndex: 4)
+        let (viewModel, engine) = makePlayback(client: client, item: makeMovie())
+        engine.drawsSubtitlesInApp = true
+        engine.capabilitiesAfterHandOff = AVFoundationPlayerEngine.capabilities
+
+        await viewModel.start()
+        #expect(viewModel.selectedSubtitleStreamIndex == nil)
+        engine.send(.deliveryFailed(reason: "refused", cause: "aether sourceOpenFailed"))
+        await waitUntil { engine.loadRequests.count == 2 && viewModel.state == .playing }
+
+        #expect(viewModel.selectedSubtitleStreamIndex == 4)
+        #expect(client.streamResolutions.last?.parameters.subtitleStreamIndex == 4)
     }
 
     @Test("An engine's dismiss request finishes the session")

@@ -509,6 +509,19 @@ final class MockJellyfinClient: JellyfinClientProtocol, @unchecked Sendable {
         )
     }
 
+    /// Whether the server delivers text subtitle streams as files (#391).
+    /// Off by default, like the protocol's own default.
+    var servesSubtitleFiles = false
+
+    func subtitleFile(itemId: String, mediaSourceId: String, streamIndex: Int) -> SubtitleFile? {
+        guard servesSubtitleFiles else { return nil }
+        return SubtitleFile(
+            url: URL(string: "https://example.com/Videos/\(itemId)/\(mediaSourceId)/Subtitles/\(streamIndex)/Stream.srt")!,
+            headers: ["Authorization": "MediaBrowser Token=\"test\""],
+            format: "srt",
+        )
+    }
+
     func staticStreamURL(for _: MediaSource, parameters: StreamParameters) throws -> URL {
         URL(string: "https://example.com/Videos/\(parameters.itemId)/stream.mkv?static=true")!
     }
