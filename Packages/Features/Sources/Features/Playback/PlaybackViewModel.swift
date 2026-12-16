@@ -172,13 +172,22 @@ public final class PlaybackViewModel {
     private var subtitlePickedInSystemMenu = false
 
     /// The playhead when the current build called `play()`, nil until it
-    /// has. A failure with the playhead still there came before the first
-    /// frame, which is when a session can still be handed to the default
-    /// engine.
+    /// has. The playhead moving past it is the first-frame signal.
     private var playStartTicks: Int64?
 
-    /// Set between handing a session to the default engine and the rebuild
-    /// that follows, so the build that failed stops where it is.
+    /// Whether this player has shown a frame since it was last started cold.
+    ///
+    /// A session can be handed to the default engine only while this is
+    /// false. It is a latch, not a reading: a rebuild keeps the player
+    /// mounted on its last frame, and a skip back puts the playhead behind
+    /// where it started, and neither makes it safe to swap the player out
+    /// from under the view (#183). Only a cold start, which has no player
+    /// on screen, clears it.
+    private var hasShownFrame = false
+
+    /// Set by `failDelivery` when it hands the session to the default
+    /// engine, and read in the same synchronous run by the build that
+    /// failed, so that build stops where it is. Any new build clears it.
     private var isHandingOffEngine = false
 
     /// Whether the player's own menus may offer this session's burn-in
@@ -266,6 +275,9 @@ public final class PlaybackViewModel {
     private func performStart(generation: Int) async {
         state = .loading
         hasStopped = false
+        // A cold start: no player is on screen, so nothing is mounted for a
+        // hand-off to pull away.
+        hasShownFrame = false
 
         // A restart-shaped supersede — a selection during load routed here by
         // `applySelection` because no engine session exists yet — replaces a
@@ -426,6 +438,10 @@ public final class PlaybackViewModel {
     private func runLoad(_ body: @escaping (Int) async -> Void) async {
         loadGeneration += 1
         let generation = loadGeneration
+        // Here, not in a build body: a body can be skipped when a newer
+        // build supersedes it before it starts, and a flag left set would
+        // stop that newer build from reporting its start.
+        isHandingOffEngine = false
         let superseded = loadTask
         superseded?.cancel()
 
@@ -998,6 +1014,7 @@ public final class PlaybackViewModel {
         selectedAudioStreamIndex = nil
         selectedSubtitleStreamIndex = nil
         hasExplicitSubtitleSelection = false
+        subtitlePickedInSystemMenu = false
         preferredMediaSourceId = nil
         avoidInAppRemuxDelivery = false
         await start()
@@ -1210,6 +1227,14 @@ public final class PlaybackViewModel {
         guard isCurrentLoad(generation) else { return }
         startProgressReporting()
         steadyStateEventsArmed = true
+        // A pick in AVKit's menu can land while the gate above is still
+        // closed, and its event is dropped, not queued. The engine keeps the
+        // pick, so take it now. Deferred like the event it stands in for.
+        if engine.systemMenuSubtitlePick != .none {
+            Task { @MainActor [weak self] in
+                await self?.applySystemMenuSubtitlePick()
+            }
+        }
     }
 
     private var itemDurationSeconds: Double? {
@@ -1286,7 +1311,6 @@ public final class PlaybackViewModel {
     /// changed — and it is exactly the guard that used to swallow selections
     /// made during the initial load (#212).
     private func performRebuild(generation: Int, afterEngineHandOff: Bool = false) async {
-        isHandingOffEngine = false
         guard !hasStopped else { return }
 
         // Where the viewer actually is. `currentPositionTicks()` reads zero
@@ -1393,6 +1417,7 @@ public final class PlaybackViewModel {
         deliveryFailureEventsArmed = false
         steadyStateEventsArmed = false
         mediaSelectionReconcileArmed = false
+        noteShownFrame()
         playStartTicks = nil
         // The heartbeat that feeds the monitor stops with the session, and
         // a rebuild against a dead server produces the real error screen
@@ -1405,6 +1430,9 @@ public final class PlaybackViewModel {
     // MARK: - Engine Events
 
     private func handleEngineEvent(_ event: PlayerEngineEvent) {
+        // Before anything else, and for dropped events too: a seek's first
+        // event arrives while the mirror still holds where playback was.
+        noteShownFrame()
         // The gate is read once and then both logged and applied, so the
         // console line can never disagree with what actually happened.
         let isOpen = gateIsOpen(for: event)
@@ -1973,10 +2001,12 @@ public final class PlaybackViewModel {
 
         // A registered engine that refuses a title, or fails before its
         // first frame, gives the session to the default engine, and the
-        // server takes over what it could not play. Once frames have played
-        // the failure stands: swapping the player under a mounted view is
-        // what strands visionOS (#183), and Try Again is on the screen.
-        if !hasPlayedSinceStart, engine.handOffToDefaultEngine() {
+        // server takes over what it could not play. Once this player has
+        // shown a frame the failure stands: swapping the player under a
+        // mounted view is what strands visionOS (#183), and Try Again is on
+        // the screen.
+        noteShownFrame()
+        if !hasShownFrame, engine.handOffToDefaultEngine() {
             Self.logger.notice("[delivery] no first frame (\(cause, privacy: .public)); starting over on the default engine")
             isHandingOffEngine = true
             state = .loading
@@ -1988,11 +2018,15 @@ public final class PlaybackViewModel {
         state = .failed(message)
     }
 
-    /// Whether the playhead has moved since the current build called
-    /// `play()`: the same first-frame signal the watchdog reads.
-    private var hasPlayedSinceStart: Bool {
-        guard let playStartTicks else { return false }
-        return Self.ticks(fromPlayhead: engine.observedPlayheadSeconds) > playStartTicks
+    /// Latch `hasShownFrame` once the playhead has moved since the current
+    /// build called `play()`: the same first-frame signal the watchdog
+    /// reads. Called wherever the session layer already looks at the engine,
+    /// so the latch is set close to the frame and long before a failure.
+    private func noteShownFrame() {
+        guard !hasShownFrame, let playStartTicks,
+              Self.ticks(fromPlayhead: engine.observedPlayheadSeconds) > playStartTicks
+        else { return }
+        hasShownFrame = true
     }
 
     func handlePlaybackEnded() async {
@@ -2028,6 +2062,7 @@ public final class PlaybackViewModel {
 
     private func reportProgress() async {
         guard engine.isLoaded, !hasStopped else { return }
+        noteShownFrame()
 
         let positionTicks = reportedPositionTicks()
         lastReportedPositionTicks = positionTicks

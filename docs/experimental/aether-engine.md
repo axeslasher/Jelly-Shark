@@ -70,8 +70,8 @@ depends on it can only be checked on a device.
 
 **Rough edges**
 
-1. A refused title starts twice. The server sees a start for the attempt the engine
-   refused, then the one that plays.
+1. A refused title may start twice. When the engine refuses after the start report has
+   gone out, the server sees that start, then the one that plays.
 2. "Off" in AVKit's menu is read from the engine's selection state, then held for 0.4 s
    before it counts.
 3. Vision Pro: an audio switch may show one flash, as no held picture can be bound.

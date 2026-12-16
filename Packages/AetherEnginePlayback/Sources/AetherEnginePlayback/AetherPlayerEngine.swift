@@ -458,14 +458,20 @@ public final class AetherPlayerEngine: PlayerEngine, PlayerEngineHosting {
         #if os(tvOS)
             // AVKit draws text tracks it lists; the app draws image tracks
             // and text AVKit's menu does not list (E22).
-            let drawnByAVKit = menuPosition != nil && !AetherSubtitleMenu.isBitmap(track.codec)
+            guard let menuPosition else {
+                // Nothing of this track's is in AVKit's menu, so the outgoing
+                // track gives up its rendition or its tick there.
+                releaseSystemMenuEntry(on: engine)
+                engine.selectSubtitleTrack(index: track.id)
+                return true
+            }
+            let drawnByAVKit = !AetherSubtitleMenu.isBitmap(track.codec)
             if avKitDrawsActiveSubtitle, !drawnByAVKit {
                 // Leaving a track AVKit was drawing for one the app draws.
                 engine.setNativeSubtitleRendering(false)
             }
             avKitDrawsActiveSubtitle = drawnByAVKit
             engine.selectSubtitleTrack(index: track.id)
-            guard let menuPosition else { return true }
             // Remembered either way, so the engine's own select, which
             // echoes through the selection notification, is not read as a
             // new pick.
@@ -675,6 +681,12 @@ public final class AetherPlayerEngine: PlayerEngine, PlayerEngineHosting {
         isSystemMenuResolved = true
         guard let subtitle = subtitleAwaitingMenu else { return }
         subtitleAwaitingMenu = nil
+        #if os(tvOS)
+            // The app is already drawing it. Only a track AVKit turns out to
+            // list changes hands; selecting any other again would just blink
+            // its cues.
+            guard let position = subtitle.embeddedPosition, systemMenuSubtitlePositions.contains(position) else { return }
+        #endif
         if !selectSubtitleInPlace(subtitle) {
             Self.logger.warning("[aether] subtitle asked for before the menu was mapped cannot be shown")
         }

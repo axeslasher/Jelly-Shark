@@ -1937,6 +1937,112 @@ struct PlaybackViewModelTests {
         #expect(engine.handOffCount == 1)
     }
 
+    @Test("A session that showed frames is not handed off when a rebuild of it fails before its own first frame")
+    func failureAfterRebuildOfPlayedSessionDoesNotHandOff() async {
+        let client = MockJellyfinClient()
+        let (viewModel, engine) = makePlayback(client: client, item: makeMovie())
+        engine.capabilitiesAfterHandOff = AVFoundationPlayerEngine.capabilities
+
+        await viewModel.start()
+        // The first build plays, then the stream is rebuilt under the
+        // mounted player, which holds its last frame
+        engine.observedPlayheadSeconds = 40
+        engine.currentTimeSeconds = 40
+        await viewModel.selectAudioStream(index: 9)
+        #expect(engine.loadRequests.count == 2)
+        // The rebuilt stream fails with its playhead where it was put
+        engine.send(.deliveryFailed(reason: "refused", cause: "aether sourceOpenFailed"))
+        await waitUntil { viewModel.state != .playing }
+
+        #expect(viewModel.state == .failed(PlaybackViewModel.deliveryFailureMessage(reason: "refused")))
+        #expect(engine.handOffCount == 0)
+    }
+
+    @Test("A skip back below the starting point does not make a played session look unstarted")
+    func failureAfterSkipBackDoesNotHandOff() async {
+        let client = MockJellyfinClient()
+        let (viewModel, engine) = makePlayback(client: client, item: makeMovie(resumeTicks: 5_000_000_000))
+        engine.capabilitiesAfterHandOff = AVFoundationPlayerEngine.capabilities
+        engine.currentTimeSeconds = 500
+        engine.observedPlayheadSeconds = 500
+
+        await viewModel.start()
+        // It plays on from the resume point, and a transport event sees it
+        engine.observedPlayheadSeconds = 520
+        engine.send(.transportStatusChanged)
+        // Then the viewer skips back to before where the session started
+        engine.observedPlayheadSeconds = 480
+        engine.send(.deliveryFailed(reason: "dropped", cause: "aether vodSourceFailed"))
+        await waitUntil { viewModel.state != .playing }
+
+        #expect(viewModel.state == .failed(PlaybackViewModel.deliveryFailureMessage(reason: "dropped")))
+        #expect(engine.handOffCount == 0)
+    }
+
+    @Test("A track picked in the instant of a hand-off still gets a session that reports its start")
+    func selectionDuringHandOffStillReportsStart() async {
+        let client = MockJellyfinClient()
+        let (viewModel, engine) = makePlayback(client: client, item: makeMovie())
+        engine.capabilitiesAfterHandOff = AVFoundationPlayerEngine.capabilities
+        engine.onPlay = { [weak engine] in
+            guard engine?.playCount == 1 else { return }
+            engine?.currentErrorDescription = "software route"
+        }
+
+        // The failure is found while arming, so the hand-off's rebuild is
+        // queued when `start()` returns. The pick supersedes it before it
+        // runs, and its own build must not inherit the hand-off's flag.
+        await viewModel.start()
+        await viewModel.selectAudioStream(index: 9)
+        await waitUntil { viewModel.state == .playing && !client.startReports.isEmpty }
+
+        #expect(engine.handOffCount == 1)
+        #expect(viewModel.state == .playing)
+        #expect(client.startReports.count == 1)
+        #expect(client.playbackInfoRequests.last?.audioStreamIndex == 9)
+    }
+
+    @Test("A pick in AVKit's menu that lands before the session is live is taken once it is")
+    func systemMenuPickBeforeGateOpensIsNotLost() async {
+        let client = MockJellyfinClient()
+        stubSubtitledSource(on: client)
+        let (viewModel, engine) = makePlayback(client: client, item: makeMovie())
+        engine.onPlay = { [weak engine] in
+            // Both event gates are closed here, so this event is dropped
+            engine?.systemMenuSubtitlePick = .embedded(1)
+            engine?.send(.mediaSelectionChanged)
+        }
+
+        await viewModel.start()
+        await waitUntil { viewModel.selectedSubtitleStreamIndex != nil }
+
+        #expect(viewModel.selectedSubtitleStreamIndex == 3)
+        #expect(engine.subtitleInPlaceSelections == [1])
+    }
+
+    @Test("Autoplay forgets a pick from AVKit's menu, so the next episode's burn-in default reaches the server")
+    func autoplayForgetsSystemMenuPick() async {
+        let client = MockJellyfinClient()
+        stubSubtitledSource(on: client)
+        let episode = MediaItem(id: "ep-1", name: "Episode 1", type: .episode, seriesId: "series-1")
+        let next = MediaItem(id: "ep-2", name: "Episode 2", type: .episode, seriesId: "series-1")
+        client.nextEpisodeResult = next
+        let (viewModel, engine) = makePlayback(client: client, item: episode)
+
+        await viewModel.start()
+        engine.systemMenuSubtitlePick = .embedded(0)
+        engine.send(.mediaSelectionChanged)
+        await waitUntil { viewModel.selectedSubtitleStreamIndex == 2 }
+        // Episode 2 carries a burn-in default, which only the server can show
+        stubSubtitledSource(on: client, defaultSubtitleStreamIndex: 4)
+        await waitUntil { viewModel.nextEpisode == next }
+        await viewModel.playNextEpisodeNow()
+
+        #expect(viewModel.item.id == "ep-2")
+        #expect(viewModel.selectedSubtitleStreamIndex == 4)
+        #expect(client.streamResolutions.last?.parameters.subtitleStreamIndex == 4)
+    }
+
     @Test("The hand-off seeds the server's burn-in default the first engine left to itself")
     func handOffSeedsBurnInDefault() async {
         let client = MockJellyfinClient()
