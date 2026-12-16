@@ -44,5 +44,12 @@ let package = Package(
                 .copy("Licenses"),
             ],
         ),
+        // Runs on the simulator, through the "Jelly Shark" scheme: the
+        // engine's binaries are arm64 tvOS and visionOS only, so there is
+        // no host to run it on.
+        .testTarget(
+            name: "AetherEnginePlaybackTests",
+            dependencies: ["AetherEnginePlayback"],
+        ),
     ],
 )
