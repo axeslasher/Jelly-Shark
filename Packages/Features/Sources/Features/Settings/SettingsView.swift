@@ -99,6 +99,15 @@ public struct SettingsView: View {
                     )
                 }
                 .tint(theme.accent)
+
+                Toggle(isOn: $playbackPreferences.usesExperimentalEngine) {
+                    settingsRow(
+                        icon: "flask.fill",
+                        title: LocalizedStringResource("settings.row.experimentalEngine", bundle: #bundle, comment: "Settings switch that plays titles through the experimental playback engine."),
+                        subtitle: LocalizedStringResource("settings.row.experimentalEngine.subtitle", bundle: #bundle, comment: "Explains the Experimental Playback Engine switch."),
+                    )
+                }
+                .tint(theme.accent)
             } header: {
                 sectionHeader(LocalizedStringResource("settings.section.playback", bundle: #bundle, comment: "Settings section heading over the playback options."))
             }

@@ -1,6 +1,6 @@
 ---
 name: issue
-description: 'Take a GitHub issue from ticket to merged PR — scope gate, branch, implement, tiered verification, PR, branch cleanup. Use when asked to pick up, plan, or implement a numbered issue (e.g. "/issue 62", "implement #62", "pick a fun open issue and build it").'
+description: 'Take a GitHub issue from ticket to merged PR — scope note, branch, implement, tiered verification, PR. Use when asked to pick up, plan, or implement a numbered issue (e.g. "/issue 62", "implement #62", "pick a fun open issue and build it").'
 ---
 
 # Issue → PR
@@ -17,20 +17,20 @@ by what unblocks the most other work. Wait for a pick before step 1.
 Comments frequently contain the real acceptance criteria and revisions to the
 original body. Read them.
 
-## 2. Scope gate — STOP HERE
+## 2. Scope note
 
-Post back, before touching any file:
+Post this, then carry on to step 3:
 
 - **Scope**: 2–3 bullets of what you will change.
-- **Not touching**: the adjacent things you could be tempted to fix and won't.
+- **Also fixing**: cleanups you expect to make in the files this change touches.
 - **Acceptance checklist**: functional requirements as testable bullets; every
   tvOS focus path that must still work; visual details that must not regress;
   exactly what the user needs to check on device.
 - **Open questions**, if any.
 
-Then **wait for a go-ahead.** Do not start implementing. This gate is the whole
-point of the skill: it is cheaper to correct scope in one message than to
-correct it after a branch of edits.
+Stop and wait only if an open question is a product or design call that is the
+owner's, or if the answer would change what gets built. Otherwise keep going;
+the owner can redirect from the note.
 
 ## 3. Branch
 
@@ -44,8 +44,11 @@ git checkout main && git pull && git checkout -b <type>/<slug>
 
 - Load the `swiftui-specialist` skill before writing SwiftUI.
 - Match the surrounding code's idiom, comment density, and naming.
-- No refactors, no "while I'm here" cleanups, no new abstractions for one-time
-  operations. If you find something worth fixing, note it for step 8.
+- Finish every acceptance criterion and every real gap you find. Nothing is
+  deferred for convenience.
+- Improve the files you are already editing: fix the smell, in its own commit.
+- Leave unrelated files alone. If one needs work, ask whether to do it now.
+- No new abstractions for one-time operations.
 
 ## 5. Verify — cheapest tier that can fail on this change
 
@@ -100,12 +103,11 @@ chase a tangent, or open follow-up investigations before the PR exists.
 
 ## 8. After merge
 
-```bash
-git checkout main && git pull && git branch -d <slug> && git push origin --delete <slug>
-```
+Leave the local branch in place; the owner cleans up merged branches.
 
-File anything deferred from steps 4–5 as a new issue with repro steps,
-acceptance criteria, and a size estimate — groomed, not a stub.
+Nothing should be left over. If the owner chose to postpone something you
+asked about in step 4, file it as an issue with repro steps, acceptance
+criteria, and a size estimate.
 
 ## Conventions
 

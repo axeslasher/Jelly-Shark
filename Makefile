@@ -2,9 +2,10 @@
 #
 # The app ships to tvOS + visionOS only. Tests run in two venues and `make test`
 # runs BOTH so no suite is silently skipped:
-#   - simulator (via the "Jelly Shark" scheme): the app tests plus DesignSystemTests
-#     and FeaturesTests. Those packages use tvOS/visionOS-only SwiftUI APIs and no
-#     longer compile for the Mac host, so they run on the simulator.
+#   - simulator (via the "Jelly Shark" scheme): the app tests plus DesignSystemTests,
+#     FeaturesTests and AetherEnginePlaybackTests. Those packages use
+#     tvOS/visionOS-only SwiftUI APIs, or binaries with no Mac slice, and do not
+#     compile for the Mac host, so they run on the simulator.
 #   - host (`swift test`): JellyfinKit. It is pure logic, and its Keychain/Session
 #     tests need a real keychain, which a host-less simulator test bundle lacks.
 #
@@ -75,7 +76,7 @@ check-sim-dest:
 		echo "No available Apple TV 4K tvOS simulator. Create one in Xcode, or pass SIM_DEST=..." >&2; exit 1;; \
 	esac
 
-# App + DesignSystemTests + FeaturesTests on the tvOS simulator.
+# App + DesignSystemTests + FeaturesTests + AetherEnginePlaybackTests on the tvOS simulator.
 test-sim: check-sim-dest
 	$(SIM_TEST) -scheme "$(SCHEME)" -destination "$(SIM_DEST)"
 
@@ -87,7 +88,7 @@ test-host:
 # quoted because the UI suite's name contains a space ("Jelly SharkUITests").
 test-only: check-sim-dest
 	@[ -n "$(ONLY)" ] || \
-		{ echo "usage: make test-only ONLY=<test target>   (DesignSystemTests | FeaturesTests | 'Jelly SharkUITests')"; exit 1; }
+		{ echo "usage: make test-only ONLY=<test target>   (DesignSystemTests | FeaturesTests | AetherEnginePlaybackTests | 'Jelly SharkUITests')"; exit 1; }
 	$(SIM_TEST) -scheme "$(SCHEME)" -destination "$(SIM_DEST)" -only-testing:"$(ONLY)"
 
 # Build the app for the two shipping platforms. Generic destinations — see the

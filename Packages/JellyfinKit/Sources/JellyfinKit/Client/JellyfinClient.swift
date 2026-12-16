@@ -267,6 +267,12 @@ public protocol JellyfinClientProtocol: Sendable {
     /// - Throws: `APIError.notAuthenticated` if there is no access token
     func staticStreamURL(for source: MediaSource, parameters: StreamParameters) throws -> URL
 
+    /// Where the server delivers one text subtitle stream as a file: a
+    /// sidecar, or its extraction of a text track embedded in the video. For
+    /// a player that draws subtitles itself (#391).
+    /// - Returns: The request, or nil when not authenticated
+    func subtitleFile(itemId: String, mediaSourceId: String, streamIndex: Int) -> SubtitleFile?
+
     /// Build the audio-only HLS endpoints for an external-audio remux
     /// session (#249): the server transcodes just the named audio stream to
     /// AAC in segment-addressable form, which the remux delivery muxes into
@@ -491,6 +497,11 @@ public extension JellyfinClientProtocol {
     /// Default no-op so conformances that never transcode need not care;
     /// the real client sends `DELETE /Videos/ActiveEncodings`.
     func stopEncoding(playSessionId _: String) async {}
+
+    /// Default nil so conformances with no server behind them need not care.
+    func subtitleFile(itemId _: String, mediaSourceId _: String, streamIndex _: Int) -> SubtitleFile? {
+        nil
+    }
 }
 
 /// Image types available from Jellyfin
@@ -1357,6 +1368,19 @@ public final class JellyfinClient: JellyfinClientProtocol, @unchecked Sendable {
             throw APIError.invalidURL
         }
         return url
+    }
+
+    public func subtitleFile(itemId: String, mediaSourceId: String, streamIndex: Int) -> SubtitleFile? {
+        guard let accessToken = _accessToken else {
+            return nil
+        }
+        return StreamURLBuilder.subtitleFile(
+            serverURL: serverURL,
+            accessToken: accessToken,
+            itemId: itemId,
+            mediaSourceId: mediaSourceId,
+            streamIndex: streamIndex,
+        )
     }
 
     public func audioHLSStream(

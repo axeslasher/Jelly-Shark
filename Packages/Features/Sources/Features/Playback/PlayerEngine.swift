@@ -327,22 +327,20 @@ public protocol PlayerEngine: AnyObject {
 
     // MARK: Engine-Drawn Subtitles
 
-    /// Whether this engine decodes a direct-played file's embedded subtitles
-    /// itself and draws them through the app. Defaults to false, which keeps
-    /// every member in this group inert.
+    /// Whether this engine decodes a direct-played file's subtitles itself
+    /// and draws them through the app. Defaults to false, which keeps
+    /// `selectSubtitleInPlace` unused.
     ///
     /// When true, and only while the session direct plays, the session
     /// layer never asks the server for a subtitle (an index sent there would
-    /// burn an image track in, or drop direct play), lists the embedded
-    /// tracks AVKit's menu does not in the app's own menu, and routes every
-    /// pick through `selectSubtitleInPlace`.
+    /// burn an image track in, or drop direct play), lists the tracks
+    /// AVKit's menu does not in the app's own menu, and routes every pick
+    /// through `selectSubtitleInPlace`.
     var drawsSubtitlesInApp: Bool { get }
 
-    /// Show the embedded subtitle at `embeddedPosition`, or none for nil.
+    /// Show `subtitle`, or none for nil.
     ///
-    /// `embeddedPosition` counts only the source's embedded subtitle streams
-    /// (sidecar files excluded), in the order Jellyfin lists them. Called
-    /// after each pick, and again once `mediaSelectionOptionsLoaded`
+    /// Called after each pick, and again once `mediaSelectionOptionsLoaded`
     /// arrives if the viewer has picked a subtitle this session; until then
     /// the engine keeps whatever default the file carries.
     ///
@@ -355,7 +353,7 @@ public protocol PlayerEngine: AnyObject {
     /// - Returns: false when the engine cannot map or show the track. The
     ///   session layer logs the refusal, so a pick that does nothing is
     ///   explainable from the log.
-    func selectSubtitleInPlace(embeddedPosition: Int?) -> Bool
+    func selectSubtitleInPlace(_ subtitle: InPlaceSubtitle?) -> Bool
 
     /// The embedded subtitle positions AVKit's own subtitle menu lists for
     /// this session. The app's menu leaves those out, so no track is offered
@@ -368,8 +366,25 @@ public protocol PlayerEngine: AnyObject {
     var systemMenuSubtitlePositions: [Int] { get }
 
     /// What the viewer last chose in AVKit's subtitle menu, read after a
-    /// `mediaSelectionChanged` event.
+    /// `mediaSelectionChanged` event. Reported by any engine that maps that
+    /// menu to the file's tracks, whether or not it draws them: the session
+    /// layer needs the pick to keep its subtitle index true (#392).
     var systemMenuSubtitlePick: SystemSubtitlePick { get }
+
+    // MARK: Hand-Off
+
+    /// Give the rest of this session to the default engine, because this one
+    /// refused the title or failed before its first frame.
+    ///
+    /// On true the engine has torn its own session down and now answers as
+    /// the default engine: its `capabilities` are the default ones and it is
+    /// not loaded. The session layer builds the stream again against those,
+    /// so the server takes over what this engine could not play.
+    ///
+    /// - Returns: false when there is nothing to hand to, which is every
+    ///   engine except the wrapper `PlayerEngineRegistry` puts around a
+    ///   registered one. The failure then stands.
+    func handOffToDefaultEngine() -> Bool
 
     // MARK: Metadata
 
@@ -395,14 +410,46 @@ public protocol PlayerEngine: AnyObject {
 }
 
 /// A choice made in AVKit's subtitle menu, in the terms of an engine that
-/// draws subtitles through the app.
+/// maps that menu to the file's own tracks.
 public enum SystemSubtitlePick: Equatable, Sendable {
     /// Nothing to act on.
     case none
     case off
     /// The embedded subtitle stream at this position, counted as
-    /// `PlayerEngine.selectSubtitleInPlace(embeddedPosition:)` counts.
+    /// `InPlaceSubtitle.embeddedPosition` counts.
     case embedded(Int)
+}
+
+/// One subtitle stream, in the terms of an engine that shows subtitles
+/// itself rather than through the server.
+public struct InPlaceSubtitle: Equatable, Sendable {
+    /// Where the stream sits among the source's embedded subtitle streams,
+    /// in the order Jellyfin lists them, sidecar files left out. Nil for a
+    /// sidecar file, which is not in the video file at all.
+    public let embeddedPosition: Int?
+
+    /// The same stream as a text file from the server. It is how a sidecar
+    /// is read at all, and for an embedded text track it is the fallback
+    /// when the engine finds no cues in the file (#391). Nil for an image
+    /// track, which the server cannot deliver as text.
+    public let serverFile: SubtitleFile?
+
+    /// The stream's title and language, for an engine that lists the file
+    /// as a track of its own.
+    public let displayName: String?
+    public let languageTag: String?
+
+    public init(
+        embeddedPosition: Int?,
+        serverFile: SubtitleFile? = nil,
+        displayName: String? = nil,
+        languageTag: String? = nil,
+    ) {
+        self.embeddedPosition = embeddedPosition
+        self.serverFile = serverFile
+        self.displayName = displayName
+        self.languageTag = languageTag
+    }
 }
 
 public extension PlayerEngine {
@@ -418,7 +465,7 @@ public extension PlayerEngine {
         false
     }
 
-    func selectSubtitleInPlace(embeddedPosition _: Int?) -> Bool {
+    func selectSubtitleInPlace(_: InPlaceSubtitle?) -> Bool {
         false
     }
 
@@ -428,5 +475,10 @@ public extension PlayerEngine {
 
     var systemMenuSubtitlePick: SystemSubtitlePick {
         .none
+    }
+
+    /// An engine on its own has no other engine behind it.
+    func handOffToDefaultEngine() -> Bool {
+        false
     }
 }

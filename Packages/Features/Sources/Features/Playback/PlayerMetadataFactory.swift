@@ -113,3 +113,37 @@ enum PlayerMetadataFactory {
         return item.copy() as! AVMetadataItem
     }
 }
+
+// MARK: - Metadata for an outside engine
+
+/// The AVKit-facing form of a session's metadata, for an engine outside this
+/// package that ends in an `AVPlayerItem`. Its item carries none of
+/// Jellyfin's data either, so without these the player's title view, Info
+/// tab and Chapters panel stay empty.
+public extension PlayerSessionMetadata {
+    /// Items for `AVPlayerItem.externalMetadata`.
+    /// - Parameter posterData: Poster image data, once fetched
+    @MainActor
+    func externalMetadata(posterData: Data? = nil) -> [AVMetadataItem] {
+        PlayerMetadataFactory.externalMetadata(for: item, artworkData: posterData)
+    }
+
+    #if os(tvOS)
+        /// The value for `AVPlayerItem.navigationMarkerGroups`: the chapter
+        /// list, or empty when the item has no usable chapters or no known
+        /// duration.
+        /// - Parameter chapterArtwork: Thumbnail data keyed by
+        ///   `Chapter.imageIndex`, once fetched
+        @MainActor
+        func navigationMarkerGroups(chapterArtwork: [Int: Data] = [:]) -> [AVNavigationMarkersGroup] {
+            guard let durationSeconds,
+                  let group = PlayerMetadataFactory.navigationMarkerGroup(
+                      chapters: chapters,
+                      durationSeconds: durationSeconds,
+                      artwork: chapterArtwork,
+                  )
+            else { return [] }
+            return [group]
+        }
+    #endif
+}

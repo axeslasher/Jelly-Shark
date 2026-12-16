@@ -1,3 +1,4 @@
+import AetherEnginePlayback
 import DesignSystem
 import Features
 import JellyfinKit
@@ -20,6 +21,14 @@ struct Jelly_SharkApp: App {
         // bitmaps, so 16MB covers plenty and the RAM belongs to decoded images.
         URLCache.shared.memoryCapacity = 16 * 1024 * 1024
         URLCache.shared.diskCapacity = 256 * 1024 * 1024
+
+        // The experimental engine, when the viewer has switched it on in
+        // Settings (#389). Nil keeps the default AVFoundation engine. Read per
+        // session, so a change applies from the next title played.
+        PlayerEngineRegistry.factory = { streamingBitrateCap in
+            guard PlaybackPreferences().usesExperimentalEngine else { return nil }
+            return AetherPlayerEngine(streamingBitrateCap: streamingBitrateCap)
+        }
     }
 
     var body: some Scene {

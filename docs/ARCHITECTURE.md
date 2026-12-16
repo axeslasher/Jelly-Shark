@@ -166,10 +166,32 @@ Authentication is not a separate folder — server connection lives under `Setti
 
 ---
 
+### AetherEnginePlayback
+**Purpose**: The experimental AetherEngine playback engine (#389), off by default
+
+A `PlayerEngine` and `PlayerEngineHosting` conformer, `AetherPlayerEngine`, and the tvOS
+overlay that draws the subtitle cues AVKit does not, in the viewer's system caption
+style. Its own package because the engine ships binary frameworks (see
+[Binary dependency policy](#binary-dependency-policy)). It depends on `Features` and
+`JellyfinKit`; nothing in either depends on it.
+
+What the adapter decides without a player is in files of its own, as pure functions:
+the capability declaration, the AVKit menu mapping, the failure wording and the display
+state. `AetherEnginePlaybackTests` covers them and runs on the simulator, through the
+`Jelly Shark` scheme, because the engine's binaries have no Mac slice.
+
+**Dependencies**: [AetherEngine](https://github.com/superuser404notfound/AetherEngine)
+7.78.0, pinned exactly, which brings FFmpegBuild, LibDovi and SMBClient.
+
+**Platform support**: tvOS and visionOS, arm64 only in the simulator. What works and what
+does not is in [experimental/aether-engine.md](experimental/aether-engine.md).
+
+---
+
 ### App Target
 **Purpose**: Shared SwiftUI entry point and configuration
 
-`Jelly Shark` is a **single app target** (`Jelly_SharkApp.swift`) that builds for both tvOS and visionOS. It does three things: creates the persistent `MediaCacheStore` (as a `let` on the `App` struct, because `App` is instantiated once per process while `RootView.init` re-runs on every body evaluation and each `makePersistent()` opens the store files), configures `URLCache.shared` (16MB memory / 256MB disk) for artwork in `init()`, and presents `RootView(cache:)` in a `WindowGroup` under `.preferredColorScheme(.dark)`. The template `Item` model and `ContentView` have been removed; the only `ModelContainer` in the project is the one `MediaCacheStore` owns.
+`Jelly Shark` is a **single app target** (`Jelly_SharkApp.swift`) that builds for both tvOS and visionOS. It does four things: creates the persistent `MediaCacheStore` (as a `let` on the `App` struct, because `App` is instantiated once per process while `RootView.init` re-runs on every body evaluation and each `makePersistent()` opens the store files), configures `URLCache.shared` (16MB memory / 256MB disk) for artwork in `init()`, registers the `PlayerEngineRegistry` factory that picks `AetherPlayerEngine` when the Settings switch is on, and presents `RootView(cache:)` in a `WindowGroup` under `.preferredColorScheme(.dark)`. The template `Item` model and `ContentView` have been removed; the only `ModelContainer` in the project is the one `MediaCacheStore` owns.
 
 **Current state**:
 - tvOS: focus-driven `TabView` navigation, remote-friendly controls, AVPlayer transport-bar menus for audio/subtitle selection
@@ -356,6 +378,7 @@ Two venues, both run by `.github/workflows/tests.yml` on every PR. `make test-ho
 | 2026-11-27 | **AetherEngine is adopted as an experimental, opt-in playback engine (#60). AVFoundation stays the default, and nothing changes for a viewer who does not switch it on.** | #60 was written for VLCKit and mpv; the spike trialled AetherEngine instead, because it keeps `AVPlayer` and AVKit on its main route. Device-verified on Apple TV and Vision Pro (`docs/spikes/60.md`, E1 to E22): MKV direct play with no server remux, a mid-file resume in about a second where `main` never starts (#387), Atmos confirmed at the receiver, app memory no higher than the default engine, and subtitles through AVKit's own menu. Opt-in, not a replacement, because no display was seen applying Dolby Vision, one MKV shape shows no subtitles, and the spike's adapter is prior art, not merge material. It ships under `docs/experimental/` rules. |
 | 2026-11-27 | **Two exceptions to the binary dependency policy, for AetherEngine only: it may exceed the 15 MB ceiling, and it may replace AVFoundation's demux path.** They take effect when the dependency lands, in its own `Packages/` sibling. | Measured at about 23 MB added on arm64 tvOS, stripped (E2, E4). Granted on capability grounds, as the 2026-07-30 rule requires: the engine does what a feed-only binary cannot, and still hands a standard `AVPlayer` to AVKit on its native route. The licence bar is met: LGPL-3.0 with an App Store exception, FFmpeg as LGPL dynamic frameworks. The placement rule is not waived, so #199 is now a prerequisite with a consumer waiting. |
 | 2026-11-27 | **The `PlayerEngine` seam is public and stays in `Features` (#199). An engine from another package registers through `PlayerEngineRegistry`; AVFoundation stays the default.** | The binary dependency policy already points packages at `Features`, so a separate `PlaybackKit` would add a module without removing a dependency. The hosting contract covers both routes the #60 spike needed: an engine ending in an `AVPlayer`, and one that draws its own frames. The subtitle write side is inert unless an engine opts in, so the default engine behaves as before. See § The published playback seam. |
+| 2026-12-15 | **A registered engine that cannot start a title hands the session to the default engine (#389). After the first frame a failure stands.** | The app already has a path that plays anything the server can transcode, so an engine's refusal should cost a restart, not an error screen. The hand-off stops at the first frame because swapping the `AVPlayer` under a mounted player view is the unmount visionOS cannot recover from (#183), and Try Again is on the screen by then. It lasts until the player closes for the same reason. See § The published playback seam. |
 
 ---
 
@@ -421,7 +444,13 @@ above; no `PlaybackKit` package was split out.
 | `PlayerEngine` | Transport, state, media selection, metadata and Up Next. The obligations a signature cannot show (timing, rebuilds, the #91 rule) are in its doc comments |
 | `PlayerEngineHosting`, `PlayerRenderRoute` | How the container mounts the engine: an `AVPlayer` in the app's `AVPlayerViewController`, or a view controller the engine supplies. Mount and dismantle hooks let an engine add views to the player |
 | `PlayerEngineRegistry` | A factory the app target sets at launch. Returning nil, or setting none, keeps `AVFoundationPlayerEngine` |
-| `PlayerEngineEvent`, `PlayerSessionMetadata`, `UpNextProposal`, `DeliveryProgress`, `PlaybackTransportStatus`, `AudibleOption`, `LegibleOption`, `SystemSubtitlePick` | The values the protocol passes, each with a public initialiser where an engine builds one |
+| `PlayerEngineEvent`, `PlayerSessionMetadata`, `UpNextProposal`, `DeliveryProgress`, `PlaybackTransportStatus`, `AudibleOption`, `LegibleOption`, `SystemSubtitlePick`, `InPlaceSubtitle` | The values the protocol passes, each with a public initialiser where an engine builds one. `PlayerSessionMetadata` also gives its AVKit form, for an engine whose player item carries none of Jellyfin's data |
+
+A registered engine never plays alone. The registry wraps it in `FallbackPlayerEngine`
+(internal), which answers as that engine until the session layer calls
+`handOffToDefaultEngine()`, and as `AVFoundationPlayerEngine` after. The session layer
+calls it once, when the engine refuses a title or fails before its first frame, and
+builds the stream again against the default engine's capabilities.
 
 `AVFoundationPlayerEngine` stays `internal`. `PlaybackCapabilities` was already public in
 `JellyfinKit`.

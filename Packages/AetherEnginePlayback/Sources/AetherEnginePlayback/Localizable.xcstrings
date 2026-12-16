@@ -1,0 +1,102 @@
+{
+  "sourceLanguage": "en",
+  "strings": {
+    "aether.error.audio": {
+      "comment": "Shown on the playback error screen, under its general advice, when the experimental engine could not play the audio track.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The experimental engine could not play this audio track."
+          }
+        }
+      }
+    },
+    "aether.error.certificate": {
+      "comment": "Shown on the playback error screen, under its general advice, when the experimental engine did not trust the server's certificate.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The server's certificate was not trusted."
+          }
+        }
+      }
+    },
+    "aether.error.playback": {
+      "comment": "Shown on the playback error screen, under its general advice, when the experimental engine failed for a reason with no message of its own.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The experimental engine could not play this title."
+          }
+        }
+      }
+    },
+    "aether.error.rateLimited": {
+      "comment": "Shown on the playback error screen, under its general advice, when the experimental engine was told by the server to slow down.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The server is limiting requests. Wait a moment before trying again."
+          }
+        }
+      }
+    },
+    "aether.error.refused %lld": {
+      "comment": "Shown on the playback error screen, under its general advice, when the experimental engine was refused by the server. The placeholder is the HTTP status code.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The server refused the request (HTTP %lld)."
+          }
+        }
+      }
+    },
+    "aether.error.softwareRoute": {
+      "comment": "Shown on the playback error screen when a title needs software video decoding, which the experimental engine does not support.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "This title needs software decoding, which the experimental engine does not support."
+          }
+        }
+      }
+    },
+    "aether.error.source": {
+      "comment": "Shown on the playback error screen, under its general advice, when the experimental engine could not read the video from the server.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The experimental engine could not read this title from the server."
+          }
+        }
+      }
+    },
+    "aether.error.storage": {
+      "comment": "Shown on the playback error screen, under its general advice, when the experimental engine ran out of space for its playback cache.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "This device is out of space for playback. Free some storage and try again."
+          }
+        }
+      }
+    }
+  },
+  "version": "1.0"
+}

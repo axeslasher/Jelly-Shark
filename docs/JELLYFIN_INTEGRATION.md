@@ -149,6 +149,12 @@ GET /Items?ids={itemId}&fields=Trickplay,Chapters,People (getPlaybackExtras)
 GET /Videos/{itemId}/Trickplay/{width}/{index}.jpg (trickplayTileURL)
 - Seek-preview tile sheets; see "Trickplay Seek Previews" under Playback Integration
 
+GET /Videos/{itemId}/{mediaSourceId}/Subtitles/{index}/Stream.srt (subtitleFile)
+- One text subtitle stream as a file: a sidecar, or the server's extraction of an
+  embedded track. For the experimental engine, which draws subtitles itself. The token
+  goes in an Authorization header, not the URL, so no log line that prints the URL
+  carries it.
+
 GET /Items/{itemId}/Images/Chapter/{index}?tag=…   (chapterImageURL)
 - Chapter thumbnails for the player's Chapters panel; see "Chapters, Info
   Tab & Cast Panel" under Playback Integration

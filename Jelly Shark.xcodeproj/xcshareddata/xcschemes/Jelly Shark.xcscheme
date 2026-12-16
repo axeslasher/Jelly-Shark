@@ -63,6 +63,17 @@
                ReferencedContainer = "container:Packages/Features">
             </BuildableReference>
          </TestableReference>
+         <TestableReference
+            skipped = "NO"
+            parallelizable = "YES">
+            <BuildableReference
+               BuildableIdentifier = "primary"
+               BlueprintIdentifier = "AetherEnginePlaybackTests"
+               BuildableName = "AetherEnginePlaybackTests"
+               BlueprintName = "AetherEnginePlaybackTests"
+               ReferencedContainer = "container:Packages/AetherEnginePlayback">
+            </BuildableReference>
+         </TestableReference>
       </Testables>
    </TestAction>
    <LaunchAction

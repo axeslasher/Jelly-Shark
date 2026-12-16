@@ -40,6 +40,7 @@ final class StubJellyfinClient: JellyfinClientProtocol, @unchecked Sendable {
     // MARK: - Recordings
 
     private(set) var stopEncodingCalls: [String] = []
+    private(set) var subtitleFileCalls: [String] = []
     private(set) var markPlayedCalls: [String] = []
     private(set) var markUnplayedCalls: [String] = []
     private(set) var markFavoriteCalls: [String] = []
@@ -107,6 +108,11 @@ final class StubJellyfinClient: JellyfinClientProtocol, @unchecked Sendable {
 
     func stopEncoding(playSessionId: String) async {
         stopEncodingCalls.append(playSessionId)
+    }
+
+    func subtitleFile(itemId: String, mediaSourceId: String, streamIndex: Int) -> SubtitleFile? {
+        subtitleFileCalls.append("\(itemId)/\(mediaSourceId)/\(streamIndex)")
+        return SubtitleFile(url: URL(string: "https://example.com/sub.srt")!, headers: [:], format: "srt")
     }
 
     func markPlayed(itemId: String) async throws {

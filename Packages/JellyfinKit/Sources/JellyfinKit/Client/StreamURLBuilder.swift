@@ -385,6 +385,44 @@ enum StreamURLBuilder {
         return components.url
     }
 
+    /// The format every subtitle file is asked for in. The server converts
+    /// any text track to it, so one decoder path covers them all.
+    static let subtitleFileFormat = "srt"
+
+    /// Build the request for one text subtitle stream as a file:
+    /// `/Videos/{itemId}/{mediaSourceId}/Subtitles/{index}/Stream.srt`
+    ///
+    /// Unlike the stream URLs above, the token goes in an `Authorization`
+    /// header. The player that fetches this logs the URLs it opens, and a
+    /// header keeps the credential out of those lines (#391).
+    ///
+    /// - Parameters:
+    ///   - serverURL: The server base URL (path prefixes are preserved)
+    ///   - accessToken: The authentication token, sent as a header
+    ///   - itemId: The item the stream belongs to
+    ///   - mediaSourceId: The media source the stream index counts in
+    ///   - streamIndex: The subtitle stream's index (`MediaStreamInfo.index`)
+    static func subtitleFile(
+        serverURL: URL,
+        accessToken: String,
+        itemId: String,
+        mediaSourceId: String,
+        streamIndex: Int,
+    ) -> SubtitleFile {
+        let url = serverURL
+            .appendingPathComponent("Videos")
+            .appendingPathComponent(itemId)
+            .appendingPathComponent(mediaSourceId)
+            .appendingPathComponent("Subtitles")
+            .appendingPathComponent(String(streamIndex))
+            .appendingPathComponent("Stream.\(subtitleFileFormat)")
+        return SubtitleFile(
+            url: url,
+            headers: ["Authorization": "MediaBrowser Token=\"\(accessToken)\""],
+            format: subtitleFileFormat,
+        )
+    }
+
     /// Build a trickplay tile-sheet URL:
     /// `/Videos/{itemId}/Trickplay/{width}/{index}.jpg`
     ///

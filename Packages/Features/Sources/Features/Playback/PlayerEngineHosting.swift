@@ -91,6 +91,10 @@ public protocol PlayerEngineHosting: AnyObject {
 /// the container's init each time its presenter re-renders and keeps only
 /// the first engine, so a factory can be called several times for one
 /// session and every engine but one is discarded unused.
+///
+/// A registered engine never plays alone: it is wrapped so that a title it
+/// refuses, or fails before the first frame, is handed to the default
+/// engine and the server (see `FallbackPlayerEngine`).
 @MainActor
 public enum PlayerEngineRegistry {
     /// Builds an engine for one session. The argument is the viewer's
@@ -102,6 +106,11 @@ public enum PlayerEngineRegistry {
     public static var factory: Factory?
 
     static func makeEngine(streamingBitrateCap: Int?) -> any PlayerEngine & PlayerEngineHosting {
-        factory?(streamingBitrateCap) ?? AVFoundationPlayerEngine(streamingBitrateCap: streamingBitrateCap)
+        guard let registered = factory?(streamingBitrateCap) else {
+            return AVFoundationPlayerEngine(streamingBitrateCap: streamingBitrateCap)
+        }
+        return FallbackPlayerEngine(primary: registered) {
+            AVFoundationPlayerEngine(streamingBitrateCap: streamingBitrateCap)
+        }
     }
 }

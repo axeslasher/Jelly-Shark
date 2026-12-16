@@ -206,6 +206,14 @@ struct CachingJellyfinClientTests {
         #expect(stub.stopEncodingCalls == ["session-1"])
     }
 
+    @Test func subtitleFileReachesTheWrappedClient() {
+        // The same pin as stopEncoding: the protocol's default answers nil,
+        // which would hide every subtitle file behind the caching client
+        let file = client.subtitleFile(itemId: "m-1", mediaSourceId: "s-1", streamIndex: 3)
+        #expect(file != nil)
+        #expect(stub.subtitleFileCalls == ["m-1/s-1/3"])
+    }
+
     @Test func playbackExtrasUserDataIsIngested() async throws {
         stub.playbackExtrasResult = PlaybackExtras(
             userData: UserData(playbackPositionTicks: 700, isFavorite: true),

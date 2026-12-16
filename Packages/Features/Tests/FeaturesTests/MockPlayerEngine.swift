@@ -6,8 +6,11 @@ import JellyfinKit
 /// serves settable state, and lets tests drive the session layer by
 /// sending engine events synchronously — which is the point of the seam
 /// (#85): the view model's policy becomes testable without AVFoundation.
+///
+/// Not `final`: `FallbackPlayerEngineTests` subclasses it to add the hosting
+/// half the wrapper needs.
 @MainActor
-final class MockPlayerEngine: PlayerEngine {
+class MockPlayerEngine: PlayerEngine {
     /// The real AVFoundation declaration by default, so resolution flows
     /// exercise the same negotiation values production does
     var capabilities: PlaybackCapabilities = AVFoundationPlayerEngine.capabilities
@@ -104,10 +107,32 @@ final class MockPlayerEngine: PlayerEngine {
     var systemMenuSubtitlePositions: [Int] = []
     var systemMenuSubtitlePick: SystemSubtitlePick = .none
     /// Every `selectSubtitleInPlace` call, nil (off) included
-    private(set) var subtitleInPlaceSelections: [Int?] = []
+    private(set) var inPlaceSubtitles: [InPlaceSubtitle?] = []
 
-    func selectSubtitleInPlace(embeddedPosition: Int?) -> Bool {
-        subtitleInPlaceSelections.append(embeddedPosition)
+    /// The same calls by embedded position alone, which is all most tests
+    /// assert on. A sidecar reads nil here, as Off does.
+    var subtitleInPlaceSelections: [Int?] {
+        inPlaceSubtitles.map { $0?.embeddedPosition }
+    }
+
+    func selectSubtitleInPlace(_ subtitle: InPlaceSubtitle?) -> Bool {
+        inPlaceSubtitles.append(subtitle)
+        return true
+    }
+
+    /// What this engine answers as once a session is handed to the default
+    /// engine, the way the registry's wrapper does. Nil means there is
+    /// nothing behind it, like any engine on its own.
+    var capabilitiesAfterHandOff: PlaybackCapabilities?
+    private(set) var handOffCount = 0
+
+    func handOffToDefaultEngine() -> Bool {
+        guard let capabilitiesAfterHandOff else { return false }
+        handOffCount += 1
+        teardown()
+        capabilities = capabilitiesAfterHandOff
+        drawsSubtitlesInApp = false
+        self.capabilitiesAfterHandOff = nil
         return true
     }
 

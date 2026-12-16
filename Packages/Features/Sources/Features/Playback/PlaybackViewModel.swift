@@ -165,6 +165,31 @@ public final class PlaybackViewModel {
     /// video, in which case no legible rendition exists to toggle
     private var sessionUsesBurnIn = false
 
+    /// Whether the committed subtitle came from AVKit's menu on an engine
+    /// that maps that menu to the file's tracks. The engine shows such a
+    /// pick itself, so the server is never told about it, whether or not
+    /// the engine also takes the app's own menu in place (#392).
+    private var subtitlePickedInSystemMenu = false
+
+    /// The playhead when the current build called `play()`, nil until it
+    /// has. The playhead moving past it is the first-frame signal.
+    private var playStartTicks: Int64?
+
+    /// Whether this player has shown a frame since it was last started cold.
+    ///
+    /// A session can be handed to the default engine only while this is
+    /// false. It is a latch, not a reading: a rebuild keeps the player
+    /// mounted on its last frame, and a skip back puts the playhead behind
+    /// where it started, and neither makes it safe to swap the player out
+    /// from under the view (#183). Only a cold start, which has no player
+    /// on screen, clears it.
+    private var hasShownFrame = false
+
+    /// Set by `failDelivery` when it hands the session to the default
+    /// engine, and read in the same synchronous run by the build that
+    /// failed, so that build stops where it is. Any new build clears it.
+    private var isHandingOffEngine = false
+
     /// Whether the player's own menus may offer this session's burn-in
     /// subtitle tracks (#218).
     ///
@@ -250,6 +275,9 @@ public final class PlaybackViewModel {
     private func performStart(generation: Int) async {
         state = .loading
         hasStopped = false
+        // A cold start: no player is on screen, so nothing is mounted for a
+        // hand-off to pull away.
+        hasShownFrame = false
 
         // A restart-shaped supersede — a selection during load routed here by
         // `applySelection` because no engine session exists yet — replaces a
@@ -301,13 +329,7 @@ public final class PlaybackViewModel {
             // when it direct plays, so the seed is skipped only for a source
             // that can: one that cannot will transcode, where the server
             // burns the default in as it does on the default engine.
-            if !(engine.drawsSubtitlesInApp && source.supportsDirectPlay),
-               !hasExplicitSubtitleSelection,
-               selectedSubtitleStreamIndex == nil,
-               source.subtitleRequiresBurnIn(at: source.defaultSubtitleStreamIndex)
-            {
-                selectedSubtitleStreamIndex = source.defaultSubtitleStreamIndex
-            }
+            seedBurnInDefault(from: source)
 
             // Read once, before `playMethod` moves: the stream request, the
             // burn-in flag and the delivery must all name the subtitle the
@@ -373,6 +395,19 @@ public final class PlaybackViewModel {
         }
     }
 
+    /// Take the server's default subtitle as the session's, when it is a
+    /// burn-in track and the viewer has not chosen. See the call in
+    /// `performStart` for why only then.
+    private func seedBurnInDefault(from source: MediaSource) {
+        if !(engine.drawsSubtitlesInApp && source.supportsDirectPlay),
+           !hasExplicitSubtitleSelection,
+           selectedSubtitleStreamIndex == nil,
+           source.subtitleRequiresBurnIn(at: source.defaultSubtitleStreamIndex)
+        {
+            selectedSubtitleStreamIndex = source.defaultSubtitleStreamIndex
+        }
+    }
+
     // MARK: - Load Serialization
 
     /// Run one stream build, superseding any build already in flight.
@@ -403,6 +438,10 @@ public final class PlaybackViewModel {
     private func runLoad(_ body: @escaping (Int) async -> Void) async {
         loadGeneration += 1
         let generation = loadGeneration
+        // Here, not in a build body: a body can be skipped when a newer
+        // build supersedes it before it starts, and a flag left set would
+        // stop that newer build from reporting its start.
+        isHandingOffEngine = false
         let superseded = loadTask
         superseded?.cancel()
 
@@ -593,12 +632,17 @@ public final class PlaybackViewModel {
     /// never reach into that picker either way (#91).
     public var offeredSubtitleStreams: [MediaStreamInfo] {
         if drawsSubtitlesInApp {
-            // AVKit's menu already lists these; the app's menu carries
-            // only what that menu cannot.
+            // AVKit's menu already lists some embedded tracks; the app's
+            // menu carries what that menu cannot, sidecar files included.
             let listed = Set(engine.systemMenuSubtitlePositions)
-            return embeddedSubtitleStreams.enumerated()
-                .filter { !listed.contains($0.offset) }
-                .map(\.element)
+            var embeddedPosition = 0
+            return (mediaSource?.subtitleStreams ?? []).filter { stream in
+                if stream.isExternal {
+                    return serverFile(for: stream) != nil
+                }
+                defer { embeddedPosition += 1 }
+                return !listed.contains(embeddedPosition)
+            }
         }
         return canOfferSubtitleStreams ? (mediaSource?.subtitleStreams ?? []) : []
     }
@@ -612,18 +656,47 @@ public final class PlaybackViewModel {
     }
 
     /// The subtitle streams inside the file, in Jellyfin's order: the
-    /// positions `PlayerEngine.selectSubtitleInPlace` counts in. The only
-    /// ones an engine that draws subtitles itself can reach; sidecar files
-    /// are left out.
+    /// positions `InPlaceSubtitle.embeddedPosition` counts in.
     private var embeddedSubtitleStreams: [MediaStreamInfo] {
         (mediaSource?.subtitleStreams ?? []).filter { !$0.isExternal }
     }
 
+    /// Whether the engine, not the server, shows the committed subtitle:
+    /// every pick on an engine that draws subtitles itself, and a pick from
+    /// AVKit's menu on one that only maps that menu.
+    private var showsSubtitleInPlace: Bool {
+        playMethod == .directPlay && (engine.drawsSubtitlesInApp || subtitlePickedInSystemMenu)
+    }
+
     /// The subtitle index the server is told about. Nil when the engine
-    /// draws subtitles itself: an index sent there would make the server
+    /// shows the subtitle itself: an index sent there would make the server
     /// burn an image track in, or drop direct play for it (#60, E15).
     private var serverSubtitleStreamIndex: Int? {
-        drawsSubtitlesInApp ? nil : selectedSubtitleStreamIndex
+        showsSubtitleInPlace ? nil : selectedSubtitleStreamIndex
+    }
+
+    /// The stream as a text file from the server, when it is text and the
+    /// client can ask for it. How a sidecar is read at all, and the fallback
+    /// for an embedded track the engine finds no cues in (#391).
+    private func serverFile(for stream: MediaStreamInfo) -> SubtitleFile? {
+        guard stream.isTextSubtitleStream, let source = mediaSource else { return nil }
+        return client.subtitleFile(itemId: item.id, mediaSourceId: source.id, streamIndex: stream.index)
+    }
+
+    /// The stream at `index` in the engine's terms, or nil when the engine
+    /// has no way to reach it: an unknown index, or a sidecar the server
+    /// cannot deliver as text.
+    private func inPlaceSubtitle(forStreamIndex index: Int) -> InPlaceSubtitle? {
+        guard let stream = mediaSource?.subtitleStreams.first(where: { $0.index == index }) else { return nil }
+        let file = serverFile(for: stream)
+        let position = embeddedSubtitleStreams.firstIndex { $0.index == index }
+        guard position != nil || file != nil else { return nil }
+        return InPlaceSubtitle(
+            embeddedPosition: position,
+            serverFile: file,
+            displayName: stream.displayTitle,
+            languageTag: stream.language,
+        )
     }
 
     /// Whether a subtitle pick changes anything. An engine that draws
@@ -645,19 +718,22 @@ public final class PlaybackViewModel {
     /// picking it again would be ignored as unchanged. Cleared, the menu
     /// tells the truth and a new pick rebuilds with the track burned in.
     private func dropSubtitleWithheldFromServer(_ serverSubtitle: Int?) {
-        guard engine.drawsSubtitlesInApp, playMethod != .directPlay,
+        guard engine.drawsSubtitlesInApp || subtitlePickedInSystemMenu, playMethod != .directPlay,
               serverSubtitle == nil, let held = selectedSubtitleStreamIndex
         else { return }
         Self.logger.info(
             "[subtitle] engine-drawn pick \(held, privacy: .public) dropped: the build left direct play without it",
         )
         selectedSubtitleStreamIndex = nil
+        subtitlePickedInSystemMenu = false
     }
 
-    /// Follow a choice the viewer made in AVKit's subtitle menu on an engine
-    /// that draws subtitles through the app.
+    /// Follow a choice the viewer made in AVKit's subtitle menu, on an
+    /// engine that maps that menu to the file's tracks. Only while direct
+    /// playing: on a transcode the menu lists the server's renditions, which
+    /// `reconcileMediaSelection` follows.
     private func applySystemMenuSubtitlePick() async {
-        guard drawsSubtitlesInApp else { return }
+        guard playMethod == .directPlay else { return }
         let index: Int?
         switch engine.systemMenuSubtitlePick {
         case .none:
@@ -671,21 +747,23 @@ public final class PlaybackViewModel {
         guard isSubtitleChange(index) else { return }
         selectedSubtitleStreamIndex = index
         hasExplicitSubtitleSelection = true
-        applyEngineDrawnSubtitle()
+        subtitlePickedInSystemMenu = index != nil
+        // Unconditional: an Off has just cleared the flag the usual guard
+        // reads, and the engine still has to hear it.
+        applyInPlaceSubtitle()
         await reportProgress()
     }
 
-    /// Put the committed subtitle selection onto an engine that draws its
-    /// own. Run on a pick and again after every load, since a fresh engine
-    /// session starts with subtitles off.
-    private func applyEngineDrawnSubtitle() {
-        guard drawsSubtitlesInApp, engine.isLoaded else { return }
-        let position = selectedSubtitleStreamIndex.flatMap { index in
-            embeddedSubtitleStreams.firstIndex { $0.index == index }
-        }
-        let shown = engine.selectSubtitleInPlace(embeddedPosition: position)
+    /// Put the committed subtitle selection onto an engine that shows it
+    /// itself. Run on a pick and again after every load, since a fresh
+    /// engine session starts with subtitles off.
+    private func applyInPlaceSubtitle() {
+        guard playMethod == .directPlay, engine.isLoaded else { return }
+        let subtitle = selectedSubtitleStreamIndex.flatMap(inPlaceSubtitle(forStreamIndex:))
+        let shown = engine.selectSubtitleInPlace(subtitle)
+        let position = subtitle?.embeddedPosition.map(String.init) ?? (subtitle == nil ? "-" : "sidecar")
         Self.logger.info(
-            "[subtitle] engine-drawn → index \(self.selectedSubtitleStreamIndex.map(String.init) ?? "off", privacy: .public) position \(position.map(String.init) ?? "-", privacy: .public) ok=\(shown)",
+            "[subtitle] in place → index \(self.selectedSubtitleStreamIndex.map(String.init) ?? "off", privacy: .public) position \(position, privacy: .public) ok=\(shown)",
         )
     }
 
@@ -718,8 +796,18 @@ public final class PlaybackViewModel {
             return
         }
         guard isSubtitleChange(index) else { return }
+        // An Off undoes a pick the engine is showing from AVKit's menu
+        // without a rebuild; any other pick here is the app menu's, which
+        // only an engine that draws subtitles itself takes in place.
+        let turnsOffSystemMenuPick = index == nil && subtitlePickedInSystemMenu && playMethod == .directPlay
         selectedSubtitleStreamIndex = index
         hasExplicitSubtitleSelection = true
+        subtitlePickedInSystemMenu = false
+        if turnsOffSystemMenuPick {
+            applyInPlaceSubtitle()
+            await reportProgress()
+            return
+        }
         await applySelection(.subtitle)
     }
 
@@ -768,7 +856,7 @@ public final class PlaybackViewModel {
         guard !hasStopped else { return }
 
         if change == .subtitle, drawsSubtitlesInApp {
-            applyEngineDrawnSubtitle()
+            applyInPlaceSubtitle()
             await reportProgress()
             return
         }
@@ -926,6 +1014,7 @@ public final class PlaybackViewModel {
         selectedAudioStreamIndex = nil
         selectedSubtitleStreamIndex = nil
         hasExplicitSubtitleSelection = false
+        subtitlePickedInSystemMenu = false
         preferredMediaSourceId = nil
         avoidInAppRemuxDelivery = false
         await start()
@@ -1113,6 +1202,9 @@ public final class PlaybackViewModel {
         // exist a delivery failure has no way to reach `state`, and the start
         // report below is a network round trip (#151)
         armDeliveryFailureDetection()
+        // A failure found while arming may have handed the session to the
+        // default engine. That rebuild reports its own start.
+        guard !isHandingOffEngine else { return }
 
         do {
             try await client.reportPlaybackStart(
@@ -1135,6 +1227,14 @@ public final class PlaybackViewModel {
         guard isCurrentLoad(generation) else { return }
         startProgressReporting()
         steadyStateEventsArmed = true
+        // A pick in AVKit's menu can land while the gate above is still
+        // closed, and its event is dropped, not queued. The engine keeps the
+        // pick, so take it now. Deferred like the event it stands in for.
+        if engine.systemMenuSubtitlePick != .none {
+            Task { @MainActor [weak self] in
+                await self?.applySystemMenuSubtitlePick()
+            }
+        }
     }
 
     private var itemDurationSeconds: Double? {
@@ -1194,9 +1294,11 @@ public final class PlaybackViewModel {
         }
     }
 
-    private func rebuildStream() async {
+    /// - Parameter afterEngineHandOff: the session has just been handed to
+    ///   the default engine, so there is no player holding a frame
+    private func rebuildStream(afterEngineHandOff: Bool = false) async {
         await runLoad { generation in
-            await self.performRebuild(generation: generation)
+            await self.performRebuild(generation: generation, afterEngineHandOff: afterEngineHandOff)
         }
     }
 
@@ -1208,7 +1310,7 @@ public final class PlaybackViewModel {
     /// flight. A guard here would only be re-reading state nothing could have
     /// changed — and it is exactly the guard that used to swallow selections
     /// made during the initial load (#212).
-    private func performRebuild(generation: Int) async {
+    private func performRebuild(generation: Int, afterEngineHandOff: Bool = false) async {
         guard !hasStopped else { return }
 
         // Where the viewer actually is. `currentPositionTicks()` reads zero
@@ -1243,7 +1345,9 @@ public final class PlaybackViewModel {
         // app behind AVKit's fullscreen window (#183).
         engine.suspendForRebuild()
 
-        state = .rebuilding
+        // After a hand-off the outgoing engine's player is gone, so this is
+        // a cold start to look at: a spinner, not a held frame.
+        state = afterEngineHandOff ? .loading : .rebuilding
 
         do {
             let session = try await client.getPlaybackInfo(
@@ -1266,6 +1370,11 @@ public final class PlaybackViewModel {
 
             playSessionId = session.playSessionId
             mediaSource = source
+            if afterEngineHandOff {
+                // The failed build may have skipped the seed because its
+                // engine drew subtitles itself. The default engine does not.
+                seedBurnInDefault(from: source)
+            }
 
             // Read once, before `playMethod` moves: the stream request, the
             // burn-in flag and the delivery must all name the subtitle the
@@ -1285,7 +1394,7 @@ public final class PlaybackViewModel {
             playMethod = resolution.playMethod
             dropSubtitleWithheldFromServer(serverSubtitle)
             sessionUsesBurnIn = source.subtitleRequiresBurnIn(at: serverSubtitle)
-            logResolution(resolution, source: source, context: "rebuild")
+            logResolution(resolution, source: source, context: afterEngineHandOff ? "hand-off" : "rebuild")
 
             await beginPlayback(
                 resolution: resolution,
@@ -1308,6 +1417,8 @@ public final class PlaybackViewModel {
         deliveryFailureEventsArmed = false
         steadyStateEventsArmed = false
         mediaSelectionReconcileArmed = false
+        noteShownFrame()
+        playStartTicks = nil
         // The heartbeat that feeds the monitor stops with the session, and
         // a rebuild against a dead server produces the real error screen
         // from its own `getPlaybackInfo` — the banner has nothing to add
@@ -1319,6 +1430,9 @@ public final class PlaybackViewModel {
     // MARK: - Engine Events
 
     private func handleEngineEvent(_ event: PlayerEngineEvent) {
+        // Before anything else, and for dropped events too: a seek's first
+        // event arrives while the mirror still holds where playback was.
+        noteShownFrame()
         // The gate is read once and then both logged and applied, so the
         // console line can never disagree with what actually happened.
         let isOpen = gateIsOpen(for: event)
@@ -1350,8 +1464,8 @@ public final class PlaybackViewModel {
             // Only a pick the viewer made is re-applied. Before one, the
             // engine keeps the file's own default, which a nil here would
             // switch off (forced subtitles included).
-            if hasExplicitSubtitleSelection {
-                applyEngineDrawnSubtitle()
+            if hasExplicitSubtitleSelection, showsSubtitleInPlace {
+                applyInPlaceSubtitle()
             }
 
         case .dismissRequested:
@@ -1760,6 +1874,7 @@ public final class PlaybackViewModel {
     /// the first-frame deadline.
     private func armDeliveryFailureDetection() {
         deliveryFailureEventsArmed = true
+        playStartTicks = currentPositionTicks()
         // The engine's `.initial` status check may have fired into a closed
         // gate (its event hops the main actor, so it can land during the
         // resume seek); reading the error here restores the original
@@ -1769,6 +1884,8 @@ public final class PlaybackViewModel {
                 message: Self.deliveryFailureMessage(reason: reason),
                 cause: "player item status failed",
             )
+            // Handed to the default engine: no first frame to wait for here.
+            guard !isHandingOffEngine else { return }
         }
         startFirstFrameWatchdog()
     }
@@ -1787,7 +1904,7 @@ public final class PlaybackViewModel {
     /// position the baseline read.
     private func startFirstFrameWatchdog() {
         firstFrameWatchdog?.cancel()
-        let baseline = currentPositionTicks()
+        let baseline = playStartTicks ?? currentPositionTicks()
         firstFrameWatchdog = Task { [weak self] in
             // A loop, not a single deadline: as long as media keeps arriving
             // the session earns another one. Delivery is not a failure however
@@ -1881,8 +1998,35 @@ public final class PlaybackViewModel {
 
         firstFrameWatchdog?.cancel()
         firstFrameWatchdog = nil
+
+        // A registered engine that refuses a title, or fails before its
+        // first frame, gives the session to the default engine, and the
+        // server takes over what it could not play. Once this player has
+        // shown a frame the failure stands: swapping the player under a
+        // mounted view is what strands visionOS (#183), and Try Again is on
+        // the screen.
+        noteShownFrame()
+        if !hasShownFrame, engine.handOffToDefaultEngine() {
+            Self.logger.notice("[delivery] no first frame (\(cause, privacy: .public)); starting over on the default engine")
+            isHandingOffEngine = true
+            state = .loading
+            Task { await self.rebuildStream(afterEngineHandOff: true) }
+            return
+        }
+
         engine.pause()
         state = .failed(message)
+    }
+
+    /// Latch `hasShownFrame` once the playhead has moved since the current
+    /// build called `play()`: the same first-frame signal the watchdog
+    /// reads. Called wherever the session layer already looks at the engine,
+    /// so the latch is set close to the frame and long before a failure.
+    private func noteShownFrame() {
+        guard !hasShownFrame, let playStartTicks,
+              Self.ticks(fromPlayhead: engine.observedPlayheadSeconds) > playStartTicks
+        else { return }
+        hasShownFrame = true
     }
 
     func handlePlaybackEnded() async {
@@ -1918,6 +2062,7 @@ public final class PlaybackViewModel {
 
     private func reportProgress() async {
         guard engine.isLoaded, !hasStopped else { return }
+        noteShownFrame()
 
         let positionTicks = reportedPositionTicks()
         lastReportedPositionTicks = positionTicks

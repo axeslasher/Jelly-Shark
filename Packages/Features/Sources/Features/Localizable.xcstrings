@@ -2137,6 +2137,30 @@
         }
       }
     },
+    "settings.row.experimentalEngine": {
+      "comment": "Settings switch that plays titles through the experimental playback engine.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Experimental Playback Engine"
+          }
+        }
+      }
+    },
+    "settings.row.experimentalEngine.subtitle": {
+      "comment": "Explains the Experimental Playback Engine switch.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Experimental. Plays more files directly, such as MKV, with known limits. Applies from the next title you play"
+          }
+        }
+      }
+    },
     "settings.row.picksForYou": {
       "comment": "Settings switch that shows Home shelves picked from the viewer’s history.",
       "extractionState": "manual",
