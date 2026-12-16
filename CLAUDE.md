@@ -92,7 +92,7 @@ without anyone noticing.
 
 ```bash
 make test-host                        # ~5s  — JellyfinKit only, no simulator. The inner-loop tier.
-make test-only ONLY=DesignSystemTests # ~23s — one simulator suite (also: FeaturesTests, "Jelly SharkUITests")
+make test-only ONLY=DesignSystemTests # ~23s — one simulator suite (also: FeaturesTests, AetherEnginePlaybackTests, "Jelly SharkUITests")
 make test                             # ~43s — both venues, everything. Pre-merge / CI only.
 make test-sim                         # the simulator venue on its own
 ```
