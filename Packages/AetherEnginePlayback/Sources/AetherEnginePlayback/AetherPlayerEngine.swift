@@ -6,7 +6,6 @@ import Features
 import Foundation
 import JellyfinKit
 import OSLog
-import VideoToolbox
 #if os(tvOS)
     import UIKit
 #endif
@@ -42,66 +41,15 @@ enum AetherEngineHost {
 ///
 /// Not supported: the engine's software route, which draws into a surface of
 /// its own and publishes no `AVPlayer`. Only hardware-decoded codecs are
-/// declared, so the server keeps every other source, and a session that lands
-/// there anyway fails onto the error screen.
+/// declared, so the server keeps every other source. A session that lands
+/// there anyway reports a failure, and the session layer hands a title that
+/// has shown no frame to the default engine.
 @MainActor
 @Observable
 public final class AetherPlayerEngine: PlayerEngine, PlayerEngineHosting {
     private static let logger = Logger(subsystem: "com.justinlascelle.jellyshark", category: "Playback")
 
-    /// The default engine's declaration, widened to what this engine demuxes
-    /// itself, so the server answers direct play for sources AVFoundation
-    /// would need remuxed.
-    nonisolated static let capabilities: PlaybackCapabilities = {
-        var capabilities = PlaybackCapabilities.avFoundationDefault
-        // Only the codecs the engine plays on its AVPlayer route (HEVC, H.264,
-        // hardware AV1; its docs/formats.md), and each only where this device
-        // decodes it in hardware. Anything else would take the engine's
-        // software route, which could not keep real time on Apple TV (E15);
-        // undeclared, the server transcodes it as it does today. The simulator
-        // has no hardware decoders, so there every source goes to the server.
-        let videoCodecs = [
-            ("hevc", kCMVideoCodecType_HEVC),
-            ("h264", kCMVideoCodecType_H264),
-            ("av1", kCMVideoCodecType_AV1),
-        ]
-        .filter { VTIsHardwareDecodeSupported($0.1) }
-        .map(\.0)
-        capabilities.directPlay = videoCodecs.isEmpty ? [] : [
-            PlaybackCapabilities.DirectPlayRule(
-                containers: ["mkv", "mp4", "m4v", "mov", "webm", "ts", "avi"],
-                videoCodecs: videoCodecs,
-                audioCodecs: ["aac", "ac3", "eac3", "flac", "alac", "dts", "truehd", "opus", "mp3", "vorbis"],
-            ),
-        ]
-        // The default H.264 rule stays: 10-bit, 4:2:2 and 4:4:4 H.264 have no
-        // hardware decoder, so the engine would decode them in software. No
-        // HEVC sample-entry condition: the engine demuxes the file itself.
-        // The HEVC range rule stays, widened, because a client that declares
-        // none is treated as SDR-only and gets a tone-map.
-        capabilities.videoCodecRules = capabilities.videoCodecRules.filter { $0.codec == "h264" } + [
-            PlaybackCapabilities.VideoCodecRule(
-                codec: "hevc",
-                conditions: [
-                    PlaybackCapabilities.VideoCodecCondition(
-                        property: .videoRangeType,
-                        comparison: .equalsAny,
-                        value: "SDR|HDR10|HDR10Plus|HLG|DOVI|DOVIWithHDR10|DOVIWithHLG|DOVIWithSDR|DOVIWithEL|DOVIWithHDR10Plus|DOVIWithELHDR10Plus",
-                        isRequired: false,
-                    ),
-                ],
-            ),
-        ]
-        // The engine decodes embedded subtitles and the app draws them, on
-        // tvOS only. Declared as embedded so a subtitle the server picks by
-        // default does not cost the session direct play for a burn-in (E16).
-        #if os(tvOS)
-            capabilities.subtitles = ["pgssub", "dvdsub", "dvbsub", "subrip", "srt", "ass", "ssa", "vtt", "webvtt", "mov_text"]
-                .map { PlaybackCapabilities.SubtitleRule(format: $0, delivery: .embed) }
-                + capabilities.subtitles
-        #endif
-        return capabilities
-    }()
+    nonisolated static let capabilities = AetherCapabilities.current
 
     public nonisolated let streamingBitrateCap: Int?
 
@@ -141,6 +89,15 @@ public final class AetherPlayerEngine: PlayerEngine, PlayerEngineHosting {
 
     @ObservationIgnored private var sessionRequested = false
     @ObservationIgnored private var lastTransportStatus: PlaybackTransportStatus?
+
+    /// What the player's title view, Info tab and Chapters panel show. The
+    /// engine's item carries none of Jellyfin's data, so it is put there.
+    @ObservationIgnored private var sessionMetadata: PlayerSessionMetadata?
+    @ObservationIgnored private var chapterArtwork: [Int: Data] = [:]
+    @ObservationIgnored private weak var chaptersItem: AVPlayerItem?
+
+    /// The access token the engine's log has been told never to print.
+    @ObservationIgnored private var protectedCredential: String?
     @ObservationIgnored private var failureDescription: String?
     @ObservationIgnored private var hasReportedEnd = false
 
@@ -168,6 +125,19 @@ public final class AetherPlayerEngine: PlayerEngine, PlayerEngineHosting {
     /// True while AVKit is drawing the active subtitle, so the app's overlay
     /// leaves text cues alone and no line is drawn twice (E22).
     @ObservationIgnored private var avKitDrawsActiveSubtitle = false
+
+    /// The subtitle the session layer last asked for and got.
+    @ObservationIgnored private var activeSubtitle: InPlaceSubtitle?
+
+    /// A subtitle asked for before AVKit's menu had been mapped for the
+    /// current item, applied again once it has. Until then nobody knows
+    /// whether AVKit lists the track.
+    @ObservationIgnored private var subtitleAwaitingMenu: InPlaceSubtitle?
+    @ObservationIgnored private var isSystemMenuResolved = false
+
+    /// The engine's track for each server subtitle file already handed to
+    /// it this load, so a file is registered, and fetched, once.
+    @ObservationIgnored private var serverFileTracks: [URL: Int] = [:]
 
     /// The menu entry the engine was last told to tick (AE#1052's marker).
     @ObservationIgnored private var markerPosition: Int? {
@@ -202,7 +172,7 @@ public final class AetherPlayerEngine: PlayerEngine, PlayerEngineHosting {
 
     // MARK: - Lifecycle
 
-    public func load(url: URL, metadata _: PlayerSessionMetadata, loadsLegibleOptions _: Bool) {
+    public func load(url: URL, metadata: PlayerSessionMetadata, loadsLegibleOptions _: Bool) {
         generation += 1
         let generation = generation
         loadTask?.cancel()
@@ -219,7 +189,7 @@ public final class AetherPlayerEngine: PlayerEngine, PlayerEngineHosting {
         do {
             engine = try AetherEngineHost.shared()
         } catch {
-            fail(error.localizedDescription, cause: "aether init")
+            fail(AetherFailure(kind: nil), detail: error.localizedDescription)
             return
         }
         if self.engine == nil {
@@ -234,10 +204,19 @@ public final class AetherPlayerEngine: PlayerEngine, PlayerEngineHosting {
             subscribe(to: engine)
         }
 
+        protectCredential(in: url)
+        sessionMetadata = metadata
+        chapterArtwork = [:]
+        chaptersItem = nil
+        // Staged before the item exists; the engine replays it onto every
+        // item it builds, an audio switch's included.
+        engine.setExternalMetadata(metadata.externalMetadata())
+
         Self.logger.info("[aether] load \(AetherEngine.version, privacy: .public) gen=\(generation)")
         pendingResumeSeconds = nil
         appliedStartSeconds = nil
-        resetSystemSubtitleMenu()
+        resetSubtitles()
+        let options = loadOptions()
         loadTask = Task { [weak self] in
             do {
                 // Let the view model's `seekForResume`, issued right after
@@ -247,26 +226,11 @@ public final class AetherPlayerEngine: PlayerEngine, PlayerEngineHosting {
                 await Task.yield()
                 let start = self?.pendingResumeSeconds
                 self?.appliedStartSeconds = start
-                // The view model calls `play()` itself once it has seeked
-                // to the resume point, as it does on the default engine.
-                var options = LoadOptions(autoplay: false)
-                // Every subtitle track becomes an entry in AVKit's own
-                // subtitle menu.
-                options.prepareNativeSubtitles = true
-                // The app has its own fallback, the server, so a refused
-                // item should fail rather than move to software decode.
-                options.escalatesToSoftwarePath = false
-                #if os(visionOS)
-                    // Vision Pro always presents Dolby Vision and HDR, and the
-                    // engine cannot observe that on visionOS (E21).
-                    options.panelPresentsDolbyVision = true
-                    options.panelIsInHDRMode = true
-                #endif
                 try await engine.load(url: url, startPosition: start, options: options)
                 guard let self, self.generation == generation else { return }
                 Self.logger.info("[aether] loaded route=\(engine.videoRoute.rawValue, privacy: .public) tracks=\(engine.audioTracks.count)")
                 guard engine.videoRoute != .software else {
-                    fail(String(localized: "aether.error.softwareRoute", bundle: .module), cause: "aether software route")
+                    fail(.softwareRoute, detail: "the load ended on the software route")
                     return
                 }
                 onEvent?(.mediaSelectionOptionsLoaded)
@@ -277,9 +241,51 @@ public final class AetherPlayerEngine: PlayerEngine, PlayerEngineHosting {
                 // A newer load or a stop took over; not a failure.
             } catch {
                 guard let self, self.generation == generation else { return }
-                fail(error.localizedDescription, cause: "aether load threw")
+                // The engine reports a failed load twice, here and through
+                // its phase. `fail` keeps whichever arrives first.
+                fail(engine.errorInfo, detail: error.localizedDescription)
             }
         }
+    }
+
+    private func loadOptions() -> LoadOptions {
+        // The view model calls `play()` itself once it has seeked to the
+        // resume point, as it does on the default engine.
+        var options = LoadOptions(autoplay: false)
+        // Every subtitle track becomes an entry in AVKit's own subtitle
+        // menu.
+        options.prepareNativeSubtitles = true
+        // The app has its own fallback, the default engine and the server,
+        // so a refused item should fail rather than move to software decode.
+        options.escalatesToSoftwarePath = false
+        #if os(visionOS)
+            // Vision Pro always presents Dolby Vision and HDR, and the
+            // engine cannot observe that on visionOS (E21).
+            options.panelPresentsDolbyVision = true
+            options.panelIsInHDRMode = true
+        #else
+            let display = AetherDisplayState.current()
+            options.matchContentEnabled = display.matchContentEnabled
+            options.panelIsInHDRMode = display.panelIsInHDRMode
+            Self.logger.info("[aether] display matchContent=\(display.matchContentEnabled) hdrNow=\(display.panelIsInHDRMode)")
+        #endif
+        return options
+    }
+
+    /// Tell the engine's log never to print the access token. The stream
+    /// URL carries it, and so does the header on a subtitle file request.
+    private func protectCredential(in url: URL) {
+        guard let token = Self.credential(in: url), token != protectedCredential else { return }
+        if let protectedCredential {
+            EngineLog.unregisterSecret(protectedCredential)
+        }
+        protectedCredential = EngineLog.registerSecret(token) ? token : nil
+    }
+
+    static func credential(in url: URL) -> String? {
+        URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems?
+            .first { $0.name.caseInsensitiveCompare("ApiKey") == .orderedSame }?
+            .value
     }
 
     public func play() {
@@ -316,7 +322,9 @@ public final class AetherPlayerEngine: PlayerEngine, PlayerEngineHosting {
         player = nil
         audibleOptions = []
         lastTransportStatus = nil
-        resetSystemSubtitleMenu()
+        sessionMetadata = nil
+        chapterArtwork = [:]
+        resetSubtitles()
     }
 
     public func suspendForRebuild() {
@@ -378,14 +386,8 @@ public final class AetherPlayerEngine: PlayerEngine, PlayerEngineHosting {
         engine.selectAudioTrack(index: track.id)
     }
 
-    /// The overlay that draws the engine's cues exists on tvOS only. On
-    /// visionOS a pick in AVKit's menu is handed back to AVKit to draw.
     public var drawsSubtitlesInApp: Bool {
-        #if os(tvOS)
-            true
-        #else
-            false
-        #endif
+        AetherCapabilities.drawsSubtitlesInApp
     }
 
     public func selectSubtitleInPlace(_ subtitle: InPlaceSubtitle?) -> Bool {
@@ -393,9 +395,40 @@ public final class AetherPlayerEngine: PlayerEngine, PlayerEngineHosting {
         // acted on: clear it, or the next audio switch's selection event
         // re-applies a pick the viewer has since replaced.
         systemMenuSubtitlePick = .none
+        subtitleAwaitingMenu = nil
         guard let engine else { return false }
         guard let subtitle else {
-            engine.clearSubtitle()
+            activeSubtitle = nil
+            turnSubtitlesOff(on: engine)
+            Self.logger.info("[aether] subtitle off")
+            return true
+        }
+        let shown = if let position = subtitle.embeddedPosition {
+            showEmbedded(position, of: subtitle, on: engine)
+        } else {
+            showServerFile(of: subtitle, on: engine)
+        }
+        if shown {
+            activeSubtitle = subtitle
+        }
+        return shown
+    }
+
+    private func turnSubtitlesOff(on engine: AetherEngine) {
+        engine.clearSubtitle()
+        #if os(tvOS)
+            releaseSystemMenuEntry(on: engine)
+        #else
+            // AVKit drew the track, and `clearSubtitle` took it back.
+            avKitDrawsActiveSubtitle = false
+            markerPosition = nil
+        #endif
+    }
+
+    #if os(tvOS)
+        /// Take back what the outgoing track held in AVKit's menu: the
+        /// rendition if AVKit was drawing it, or the tick if the app was.
+        private func releaseSystemMenuEntry(on engine: AetherEngine) {
             if avKitDrawsActiveSubtitle {
                 // The rendition was the display; take the request back.
                 avKitDrawsActiveSubtitle = false
@@ -405,46 +438,129 @@ public final class AetherPlayerEngine: PlayerEngine, PlayerEngineHosting {
                 markerPosition = nil
                 engine.setNativeSubtitleSelected(track: nil)
             }
-            Self.logger.info("[aether] subtitle off")
-            return true
         }
-        // Sidecar files are not read yet; the next commit adds them.
-        guard let embeddedPosition = subtitle.embeddedPosition else { return false }
+    #endif
+
+    private func showEmbedded(_ position: Int, of subtitle: InPlaceSubtitle, on engine: AetherEngine) -> Bool {
         let embedded = engine.subtitleTracks.filter { !$0.isExternal }
-        guard embedded.indices.contains(embeddedPosition) else {
-            Self.logger.warning("[aether] subtitle position \(embeddedPosition) out of range (\(embedded.count) embedded track(s))")
+        guard embedded.indices.contains(position) else {
+            Self.logger.warning("[aether] subtitle position \(position) out of range (\(embedded.count) embedded track(s))")
             return false
         }
-        let track = embedded[embeddedPosition]
-        Self.logger.info("[aether] subtitle position=\(embeddedPosition) id=\(track.id) codec=\(track.codec, privacy: .public)")
-        let menuPosition = systemMenuSubtitlePositions.firstIndex(of: embeddedPosition)
-        // AVKit draws text tracks it lists; the app draws image tracks and
-        // text AVKit's menu does not list (E22).
-        let drawnByAVKit = menuPosition != nil && !Self.isBitmapSubtitle(track.codec)
-        if avKitDrawsActiveSubtitle, !drawnByAVKit {
-            // Leaving a track AVKit was drawing for one the app draws.
-            engine.setNativeSubtitleRendering(false)
+        let track = embedded[position]
+        Self.logger.info("[aether] subtitle position=\(position) id=\(track.id) codec=\(track.codec, privacy: .public)")
+        let menuPosition = systemMenuSubtitlePositions.firstIndex(of: position)
+        if menuPosition == nil, !isSystemMenuResolved {
+            // Shown again once the menu is mapped, when it is known whether
+            // AVKit lists the track.
+            subtitleAwaitingMenu = subtitle
         }
-        avKitDrawsActiveSubtitle = drawnByAVKit
-        engine.selectSubtitleTrack(index: track.id)
-        guard let menuPosition else { return true }
-        // Remembered either way, so the engine's own select, which echoes
-        // through the selection notification, is not read as a new pick.
-        markerPosition = menuPosition
-        if drawnByAVKit {
-            // The rendition is the display: selected for real, drawn by
-            // AVKit in the system caption style.
+        #if os(tvOS)
+            // AVKit draws text tracks it lists; the app draws image tracks
+            // and text AVKit's menu does not list (E22).
+            let drawnByAVKit = menuPosition != nil && !AetherSubtitleMenu.isBitmap(track.codec)
+            if avKitDrawsActiveSubtitle, !drawnByAVKit {
+                // Leaving a track AVKit was drawing for one the app draws.
+                engine.setNativeSubtitleRendering(false)
+            }
+            avKitDrawsActiveSubtitle = drawnByAVKit
+            engine.selectSubtitleTrack(index: track.id)
+            guard let menuPosition else { return true }
+            // Remembered either way, so the engine's own select, which
+            // echoes through the selection notification, is not read as a
+            // new pick.
+            markerPosition = menuPosition
+            if drawnByAVKit {
+                // The rendition is the display: selected for real, drawn by
+                // AVKit in the system caption style.
+                engine.setNativeSubtitleRendering(true)
+            } else {
+                // Tick the track in AVKit's menu without having AVKit draw
+                // it.
+                engine.setNativeSubtitleSelected(track: menuPosition, markerOnly: true)
+            }
+            return true
+        #else
+            // No overlay can live in AVKit's player on visionOS (#309), so
+            // only a track AVKit lists can be shown: the engine's rendition
+            // is selected for real and the engine is told it is the display.
+            guard let menuPosition else {
+                return subtitleAwaitingMenu != nil
+            }
+            markerPosition = menuPosition
+            avKitDrawsActiveSubtitle = true
+            engine.selectSubtitleTrack(index: track.id)
             engine.setNativeSubtitleRendering(true)
-        } else {
-            // Tick the track in AVKit's menu without having AVKit draw it.
-            engine.setNativeSubtitleSelected(track: menuPosition, markerOnly: true)
-        }
-        return true
+            return true
+        #endif
     }
+
+    /// Show a subtitle the server delivers as a file: a sidecar, which is
+    /// in no rendition, so the app draws it.
+    private func showServerFile(of subtitle: InPlaceSubtitle, on engine: AetherEngine) -> Bool {
+        #if os(tvOS)
+            guard let id = serverFileTrack(for: subtitle, on: engine) else { return false }
+            releaseSystemMenuEntry(on: engine)
+            engine.selectSubtitleTrack(index: id)
+            Self.logger.info("[aether] subtitle sidecar id=\(id)")
+            return true
+        #else
+            return false
+        #endif
+    }
+
+    #if os(tvOS)
+        /// The engine's track for `subtitle`'s server file, registered on
+        /// first use. The engine fetches the file when the track is selected.
+        private func serverFileTrack(for subtitle: InPlaceSubtitle, on engine: AetherEngine) -> Int? {
+            guard let file = subtitle.serverFile else { return nil }
+            if let id = serverFileTracks[file.url] {
+                return id
+            }
+            let id = engine.addExternalSubtitleTrack(ExternalSubtitleTrack(
+                url: file.url,
+                name: subtitle.displayName,
+                language: subtitle.languageTag,
+                httpHeaders: file.headers,
+                formatHint: file.format,
+            )).id
+            serverFileTracks[file.url] = id
+            return id
+        }
+
+        /// The engine refuses to hand AVKit a rendition it found no cues
+        /// for, and AVKit then shows nothing for that track. Draw the track
+        /// in the app instead, from the server's own extraction when there
+        /// is one (#391) and from the engine's cues when there is not. The
+        /// tick stays in AVKit's menu.
+        ///
+        /// Only a refusal comes here, so a track the engine does read costs
+        /// no second fetch.
+        private func drawRefusedRenditionInApp(_ ordinal: Int) {
+            guard let engine, avKitDrawsActiveSubtitle, ordinal == markerPosition,
+                  engine.nativeSubtitleSelectionState == .refused(ordinal: ordinal),
+                  let subtitle = activeSubtitle
+            else { return }
+            avKitDrawsActiveSubtitle = false
+            engine.setNativeSubtitleRendering(false)
+            let serverTrack = serverFileTrack(for: subtitle, on: engine)
+            if let serverTrack {
+                engine.selectSubtitleTrack(index: serverTrack)
+            }
+            engine.setNativeSubtitleSelected(track: ordinal, markerOnly: true)
+            Self.logger.info(
+                "[aether] subtitle rendition \(ordinal) refused; drawn in the app from \(serverTrack == nil ? "the file" : "the server's copy", privacy: .public)",
+            )
+        }
+    #endif
 
     // MARK: - Hosting
 
     public func playerViewControllerDidMount(_ controller: AVPlayerViewController) {
+        // Off on this engine (#393). The app's overlay does not follow the
+        // picture into Picture in Picture, and the engine's own route for
+        // subtitles there has never been run.
+        controller.allowsPictureInPicturePlayback = false
         #if os(tvOS)
             guard stillView == nil, let overlay = controller.contentOverlayView,
                   let engine = try? AetherEngineHost.shared()
@@ -496,7 +612,7 @@ public final class AetherPlayerEngine: PlayerEngine, PlayerEngineHosting {
 
     // MARK: - AVKit's subtitle menu
 
-    private func resetSystemSubtitleMenu() {
+    private func resetSubtitles() {
         if let legibleObserver {
             NotificationCenter.default.removeObserver(legibleObserver)
         }
@@ -505,23 +621,17 @@ public final class AetherPlayerEngine: PlayerEngine, PlayerEngineHosting {
         observedItem = nil
         markerPosition = nil
         avKitDrawsActiveSubtitle = false
+        activeSubtitle = nil
+        subtitleAwaitingMenu = nil
+        isSystemMenuResolved = false
+        serverFileTracks = [:]
         systemMenuSubtitlePick = .none
         systemMenuSubtitlePositions = []
     }
 
-    private static func isBitmapSubtitle(_ codec: String) -> Bool {
-        ["pgs", "dvd", "dvb", "xsub"].contains { codec.contains($0) }
-    }
-
-    private static func isClosedCaption(_ codec: String) -> Bool {
-        ["eia", "608", "708"].contains { codec.contains($0) }
-    }
-
-    /// Watch the current item's subtitle selection. The engine lists its
-    /// text renditions first and its image renditions after them, each in
-    /// file order, which is what the mapping below relies on. A menu that
-    /// does not have exactly that many entries is left unmapped, and the
-    /// app's menu stays.
+    /// Watch the current item's subtitle selection. A menu that does not
+    /// have exactly the entries `AetherSubtitleMenu` expects is left
+    /// unmapped, and the app's menu stays.
     private func observeSystemSubtitleMenu() {
         guard let engine, let item = engine.currentAVPlayerItem, item !== observedItem else { return }
         if let legibleObserver {
@@ -530,32 +640,43 @@ public final class AetherPlayerEngine: PlayerEngine, PlayerEngineHosting {
         legibleObserver = nil
         legibleGroup = nil
         observedItem = item
+        isSystemMenuResolved = false
         let generation = generation
         Task { [weak self] in
             let group = try? await item.asset.loadMediaSelectionGroup(for: .legible)
             guard let self, self.generation == generation, observedItem === item else { return }
 
-            let embedded = engine.subtitleTracks.filter { !$0.isExternal }.enumerated()
-            let text = embedded.filter { !Self.isBitmapSubtitle($0.element.codec) && !Self.isClosedCaption($0.element.codec) }
-            let image = embedded.filter { Self.isBitmapSubtitle($0.element.codec) }
-            let expected = (text.prefix(engine.nativeSubtitleTracks.count) + image).map(\.offset)
+            let expected = AetherSubtitleMenu.expectedPositions(
+                embeddedCodecs: engine.subtitleTracks.filter { !$0.isExternal }.map(\.codec),
+                renditionCount: engine.nativeSubtitleTracks.count,
+            )
             Self.logger.info("[aether] subtitle menu: \(group?.options.count ?? 0) entries, \(expected.count) expected, served=\(engine.nativeSubtitleRenditionsServed)")
 
-            guard let group, !expected.isEmpty, group.options.count == expected.count else {
-                systemMenuSubtitlePositions = []
-                return
-            }
-            legibleGroup = group
-            systemMenuSubtitlePositions = expected
-            legibleObserver = NotificationCenter.default.addObserver(
-                forName: AVPlayerItem.mediaSelectionDidChangeNotification,
-                object: item,
-                queue: .main,
-            ) { [weak self] _ in
-                MainActor.assumeIsolated {
-                    self?.systemSubtitleSelectionChanged()
+            if let group, !expected.isEmpty, group.options.count == expected.count {
+                legibleGroup = group
+                systemMenuSubtitlePositions = expected
+                legibleObserver = NotificationCenter.default.addObserver(
+                    forName: AVPlayerItem.mediaSelectionDidChangeNotification,
+                    object: item,
+                    queue: .main,
+                ) { [weak self] _ in
+                    MainActor.assumeIsolated {
+                        self?.systemSubtitleSelectionChanged()
+                    }
                 }
+            } else {
+                systemMenuSubtitlePositions = []
             }
+            systemMenuResolved()
+        }
+    }
+
+    private func systemMenuResolved() {
+        isSystemMenuResolved = true
+        guard let subtitle = subtitleAwaitingMenu else { return }
+        subtitleAwaitingMenu = nil
+        if !selectSubtitleInPlace(subtitle) {
+            Self.logger.warning("[aether] subtitle asked for before the menu was mapped cannot be shown")
         }
     }
 
@@ -576,8 +697,10 @@ public final class AetherPlayerEngine: PlayerEngine, PlayerEngineHosting {
             guard systemMenuSubtitlePositions.indices.contains(selected) else { return }
             reportSystemMenuPick(.embedded(systemMenuSubtitlePositions[selected]), cause: "menu position \(selected)")
         } else if markerPosition != nil, markerSeenSelected, emptySelectionMeansOff {
-            // The engine deselects and reselects around its own marker
-            // work, so "nothing selected" only means Off if it holds.
+            // The engine's selection state says this empty selection is the
+            // viewer's (AE#1141). It is still held for a moment before it
+            // counts: the engine deselects and reselects around its own
+            // marker work.
             let generation = generation
             Task { [weak self] in
                 try? await Task.sleep(for: .milliseconds(400))
@@ -590,63 +713,34 @@ public final class AetherPlayerEngine: PlayerEngine, PlayerEngineHosting {
         }
     }
 
+    /// Hand a pick to the session layer, which records it and calls
+    /// `selectSubtitleInPlace` to have it shown.
     private func reportSystemMenuPick(_ pick: SystemSubtitlePick, cause: String) {
         Self.logger.info("[aether] subtitle menu pick: \(String(describing: pick), privacy: .public) (\(cause, privacy: .public))")
         systemMenuSubtitlePick = pick
-        #if os(visionOS)
-            drawPickWithAVKit(pick)
-        #else
-            onEvent?(.mediaSelectionChanged)
-        #endif
+        onEvent?(.mediaSelectionChanged)
     }
-
-    #if os(visionOS)
-        /// No overlay can live in AVKit's player on visionOS (#309), so the
-        /// pick is handed back to AVKit to draw: the engine's rendition is
-        /// selected for real and the engine is told it is the display. The
-        /// session layer is not told yet, so its subtitle index goes stale
-        /// (#392).
-        private func drawPickWithAVKit(_ pick: SystemSubtitlePick) {
-            guard let engine else { return }
-            switch pick {
-            case .none:
-                return
-            case .off:
-                markerPosition = nil
-                engine.clearSubtitle()
-            case let .embedded(position):
-                let embedded = engine.subtitleTracks.filter { !$0.isExternal }
-                guard embedded.indices.contains(position),
-                      let menuPosition = systemMenuSubtitlePositions.firstIndex(of: position)
-                else { return }
-                // Remembered so the engine's own select, which echoes
-                // through the same notification, is not read as a new pick.
-                markerPosition = menuPosition
-                engine.selectSubtitleTrack(index: embedded[position].id)
-                engine.setNativeSubtitleRendering(true)
-            }
-        }
-    #endif
 
     /// The engine clears a pick it did not make and forwards only its
     /// language (its `systemCaptionRequest` contract). Answer with the first
     /// menu entry in that language, unless the pick was already seen directly.
     private func answerSystemCaptionRequest(language: String?) {
         guard let engine, let language, markerPosition == nil else { return }
-        let embedded = engine.subtitleTracks.filter { !$0.isExternal }
-        let wanted = Self.baseLanguage(language)
+        let languages = engine.subtitleTracks.filter { !$0.isExternal }.map(\.language)
         // The request follows the direct pick within a millisecond, before
         // the session layer has set the marker. A language alone cannot tell
         // two tracks in it apart (a forced English before a full one), so a
         // direct pick in that language stands.
-        if case let .embedded(picked) = systemMenuSubtitlePick, embedded.indices.contains(picked),
-           Self.baseLanguage(embedded[picked].language) == wanted
+        if case let .embedded(picked) = systemMenuSubtitlePick, languages.indices.contains(picked),
+           AetherSubtitleMenu.baseLanguage(languages[picked]) == AetherSubtitleMenu.baseLanguage(language)
         {
             return
         }
-        guard let menuPosition = systemMenuSubtitlePositions.firstIndex(where: { position in
-            embedded.indices.contains(position) && Self.baseLanguage(embedded[position].language) == wanted
-        }) else {
+        guard let menuPosition = AetherSubtitleMenu.menuPosition(
+            forLanguage: language,
+            positions: systemMenuSubtitlePositions,
+            languages: languages,
+        ) else {
             Self.logger.info("[aether] caption request for \(language, privacy: .public): no matching track")
             return
         }
@@ -655,14 +749,30 @@ public final class AetherPlayerEngine: PlayerEngine, PlayerEngineHosting {
         reportSystemMenuPick(pick, cause: "caption request \(language)")
     }
 
-    private static func baseLanguage(_ tag: String?) -> String? {
-        guard let tag, !tag.isEmpty else { return nil }
-        return Locale.Language(identifier: tag).languageCode?.identifier(.alpha3) ?? tag.lowercased()
-    }
-
     // MARK: - Metadata
 
-    public func applyEnrichedMetadata(chapterArtwork _: [Int: Data], posterData _: Data?) {}
+    public func applyEnrichedMetadata(chapterArtwork: [Int: Data], posterData: Data?) {
+        guard let metadata = sessionMetadata, !chapterArtwork.isEmpty || posterData != nil else { return }
+        engine?.setExternalMetadata(metadata.externalMetadata(posterData: posterData))
+        if !chapterArtwork.isEmpty {
+            self.chapterArtwork = chapterArtwork
+            chaptersItem = nil
+            attachChaptersIfNeeded()
+        }
+    }
+
+    /// Chapters live on the item, and the engine builds a new item for an
+    /// audio switch, so they are put on each one once.
+    private func attachChaptersIfNeeded() {
+        #if os(tvOS)
+            guard let item = engine?.currentAVPlayerItem, item !== chaptersItem, let metadata = sessionMetadata else { return }
+            chaptersItem = item
+            let groups = metadata.navigationMarkerGroups(chapterArtwork: chapterArtwork)
+            if !groups.isEmpty {
+                item.navigationMarkerGroups = groups
+            }
+        #endif
+    }
 
     public func setUpNextProposal(_ proposal: UpNextProposal?) {
         pendingUpNextProposal = proposal
@@ -712,6 +822,7 @@ public final class AetherPlayerEngine: PlayerEngine, PlayerEngineHosting {
             .sink { [weak self] in
                 guard let self, sessionRequested else { return }
                 attachUpNextProposalIfPossible()
+                attachChaptersIfNeeded()
                 observeSystemSubtitleMenu()
             }
             .store(in: &subscriptions)
@@ -731,6 +842,29 @@ public final class AetherPlayerEngine: PlayerEngine, PlayerEngineHosting {
                 self?.handle(phase: phase)
             }
             .store(in: &subscriptions)
+
+        // Declined in `loadOptions`, so this should stay silent. If the
+        // engine moves a session to its software route anyway, there is no
+        // `AVPlayer` left to host.
+        engine.softwarePathEscalations
+            .receive(on: RunLoop.main)
+            .sink { [weak self] escalation in
+                guard let self, sessionRequested else { return }
+                fail(.softwareRoute, detail: "escalated at \(escalation.positionSeconds)s: \(escalation.absorbedFailure.message)")
+            }
+            .store(in: &subscriptions)
+
+        #if os(tvOS)
+            // Hopped a turn: the engine publishes this from inside its own
+            // select, and the answer calls back into it.
+            engine.$nativeSubtitleSelectionState
+                .receive(on: RunLoop.main)
+                .sink { [weak self] state in
+                    guard let self, sessionRequested, case let .refused(ordinal) = state else { return }
+                    drawRefusedRenditionInApp(ordinal)
+                }
+                .store(in: &subscriptions)
+        #endif
 
         engine.$audioTracks
             .sink { [weak self] tracks in
@@ -779,7 +913,8 @@ public final class AetherPlayerEngine: PlayerEngine, PlayerEngineHosting {
                 onEvent?(.playedToEnd)
             }
         case let .error(message):
-            fail(message, cause: "aether phase error")
+            // The engine assigns its classification before the state.
+            fail(engine?.errorInfo, detail: message)
         default:
             break
         }
@@ -790,13 +925,23 @@ public final class AetherPlayerEngine: PlayerEngine, PlayerEngineHosting {
         }
     }
 
-    private func fail(_ reason: String, cause: String) {
+    private func fail(_ info: PlaybackErrorInfo?, detail: String) {
+        if let info, failureDescription == nil {
+            Self.logger.error(
+                "[aether] error kind=\(info.kind.rawValue, privacy: .public) domain=\(info.underlyingDomain ?? "-", privacy: .public) code=\(info.underlyingCode.map(String.init) ?? "-", privacy: .public) ffmpeg=\(info.ffmpegErrorCode.map(String.init) ?? "-", privacy: .public)",
+            )
+        }
+        fail(AetherFailure(info), detail: detail)
+    }
+
+    private func fail(_ failure: AetherFailure, detail: String) {
         guard failureDescription == nil else { return }
-        failureDescription = reason
+        failureDescription = failure.message
         // Private: an engine error can quote the stream URL, which carries the
-        // access token.
-        Self.logger.error("[aether] failed (\(cause, privacy: .public)): \(reason, privacy: .private)")
-        onEvent?(.deliveryFailed(reason: reason, cause: cause))
+        // access token. What the viewer and the public log see is the app's
+        // own wording, picked by the engine's classification.
+        Self.logger.error("[aether] failed (\(failure.cause, privacy: .public)): \(detail, privacy: .private)")
+        onEvent?(.deliveryFailed(reason: failure.message, cause: failure.cause))
     }
 
     private static func transportStatus(for phase: PlaybackPhase) -> PlaybackTransportStatus {
